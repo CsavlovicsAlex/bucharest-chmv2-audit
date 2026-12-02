@@ -239,6 +239,39 @@ huggingface-cli login        # only for Script 05 with the real model; accept th
 
 Script 05 with the real model needs an NVIDIA GPU (fp16, ~4–6 GB VRAM) or Colab; everything else runs anywhere.
 
+### 10.0 Script 04 — PICF radiometric matching
+
+```bash
+# defaults: 2021 = reference, 2022 = target (processed/), roofs from vectors/picf_roofs.geojson
+python src/role2_modeling/04_picf_radiometric_match.py
+
+# explicit files, histogram matching instead of mean/std
+python src/role2_modeling/04_picf_radiometric_match.py --method histogram \
+    --reference data/processed/kompsat_east_20210729_0p60m.tif \
+    --target    data/processed/kompsat_east_20220719_0p60m.tif \
+    --roofs     data/vectors/picf_roofs.geojson
+
+# then CHMv2 on the matched pair (already uint8, so Script 05 applies no further stretch)
+python src/role2_modeling/05_chmv2_sliding_inference.py --exclude-mask data/processed/kompsat_east_20220719_0p60m_cloudmask.tif data/processed/kompsat_east_20220719_0p60m_picf.tif
+```
+
+Writes `<cutout>_picf.tif` and `<cutout>_raw8.tif` for both scenes ([§6](#6-picf-matched-cutouts)). Cloud masks
+`<cutout>_cloudmask.tif` next to the inputs are used automatically if they exist.
+
+| Option | Use |
+|--------|-----|
+| `--bands R G B` | 1-based band numbers of R,G,B (default `1 2 3`) |
+| `--method` | `moment` (default: per-band gain/offset from roof mean/std) or `histogram` (quantile mapping) |
+| `--hist-range LO HI`, `--hist-step` | percentiles of the quantile map (default 1–99, step 1) |
+| `--min-roof-px` | skip roofs with fewer usable pixels (default 200) |
+| `--min-roofs` | fail if fewer roofs remain (default 10) |
+| `--percentiles LO HI` | shared stretch, from the reference scene (default 2 98) |
+| `--reference-mask`, `--target-mask`, `--no-cloudmask` | other cloud masks, or none |
+
+Quality is logged and stored as tags (`picf_quality`, `picf_loo`): roof mean/std and RMSE before/after, and the
+**leave-one-roof-out** error (fit without one roof, mean |roof-mean difference| on it, averaged over roofs; in DN
+and in uint8 levels). Report `picf_loo` → `mae_roof_mean_after` in the paper.
+
 ### 10.1 Script 05 — CHMv2 inference
 
 ```bash
