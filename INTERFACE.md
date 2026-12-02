@@ -19,7 +19,7 @@ To change a rule, change it here first and tell the team.
 | [5. `data/processed/` — cutouts, cloud masks, scene metadata](#5-dataprocessed) | Role 1 (writes), Roles 2–3 (read) |
 | [6. `data/processed/` — PICF-matched cutouts](#6-picf-matched-cutouts) | Role 2 (writes) |
 | [7. `data/predictions/`](#7-datapredictions) | Role 2 (writes), Role 3 and demo (read) |
-| [8. `data/vectors/`](#8-datavectors) | Roles 1 and 3 (write), everyone (reads) |
+| [8. `data/vectors/`](#8-datavectors) (incl. [8.1 PICF roofs](#81-picf-roofs)) | Roles 1–3 (write), everyone (reads) |
 | [9. `config/paths_and_constants.yaml`](#9-config) | everyone |
 | [10. Role 2 scripts — how to run](#10-role-2-scripts--how-to-run) | Role 2, or anyone reproducing results |
 | [11. Reading rasters correctly](#11-reading-rasters-correctly) | anyone writing analysis code |
@@ -68,7 +68,7 @@ predictions/ kompsat_east_20220719_0p60m_picf_chmv2.tif   Role 2, Script 05
 | 01 `parse_metadata_and_overlap` | Role 1 | `raw/` tiles + `_Aux.xml` / `.DIM` | `processed/scene_metadata.csv`, `vectors/*_aoi.geojson` |
 | 02 `cloud_mask_and_coregister` | Role 1 | raw tiles | co-registered tiles, `processed/*_cloudmask.tif` |
 | 03 `resample_and_export_cutouts` | Role 1 | co-registered tiles, AOIs | `processed/<sensor>_<area>_<date>_<gsd>.tif` |
-| 04 `picf_radiometric_match` | Role 2 | East cutouts, PICF roofs | `processed/*_picf.tif`, `processed/*_raw8.tif` |
+| 04 `picf_radiometric_match` | Role 2 | East cutouts + cloud masks, `vectors/picf_roofs.geojson` | `processed/*_picf.tif`, `processed/*_raw8.tif` |
 | 05 `chmv2_sliding_inference` | Role 2 | cutouts (`*_picf.tif` for East), cloud masks | `predictions/*_chmv2.tif` |
 | 06 `fetch_static_wri_chmv2` | Role 2 | AOIs or cutouts (for the grid), internet | `predictions/static_wri_chmv2_*.tif`, cache in `raw/wri_chmv2/` |
 | 07 `build_stratified_controls` | Role 3 | AOIs, VHR cutouts (NIR), Sentinel-2, OSM | `vectors/` buildings, roads, Zone 1/2 |
@@ -130,6 +130,11 @@ One row per scene, columns:
 | Nodata | `0` |
 | `_raw8.tif` | same stretch, no matching — kept for the ablation |
 
+How the matching uses the PICF roofs ([§8.1](#81-picf-roofs)): for each band, the pixels inside the roof
+polygons (minus cloud-masked pixels) give the mean and standard deviation in both scenes; the 2022
+scene gets a per-band gain and offset so its roof statistics equal the 2021 ones. The gains, offsets
+and number of roof pixels used are stored as tags in the `_picf.tif` files.
+
 ## 7. `data/predictions/`
 
 Canopy-height rasters from Role 2 (Scripts 05–06), read by Role 3 (Scripts 08–09) and the demo.
@@ -182,8 +187,33 @@ Canopy-height rasters from Role 2 (Scripts 05–06), read by Role 3 (Scripts 08�
 | `zone1_pure_builtup.geojson` | Role 3 | buildings/roads > 15 m from vegetation | `type` (`building` / `road`) |
 | `zone2_canopy_spillover.geojson` | Role 3 | buildings/roads 0–15 m from vegetation | `type` (`building` / `road`) |
 | `grozavesti_crowns.geojson` | Role 3 | the 661 delineated tree crowns | `crown_id` (unique integer) |
+| `picf_roofs.geojson` | Roles 1 + 2 together (plan, Week 2) | 20–30 (target 25) PICF roofs in the East overlap, see §8.1 | `roof_id` (unique integer), `material` (`concrete` / `asphalt` / `other`) |
 
 The two AOI paths are in the config and read automatically by Script 06.
+
+### 8.1 PICF roofs
+
+**PICF = Pseudo-Invariant Calibration Feature**: a surface whose real appearance did not change
+between the 2021 and 2022 East scenes. Any colour difference measured on it comes from imaging
+conditions (haze, atmosphere, processing), so Script 04 uses these roofs to correct the 2022 scene
+before CHMv2 inference. Without this, RQ1 height differences could partly come from colour, not
+from viewing angle.
+
+Selection criteria for each roof polygon:
+
+| Criterion | Why |
+|-----------|-----|
+| Flat roof, concrete or asphalt / bitumen | looks the same from 14.2° and 24.5°; no tilt or self-shadow |
+| Large: at least ~20 × 20 m | many clean pixels (≥ ~1,000 at 0.60 m) |
+| Low building, ideally ≤ ~10 m (1–3 storeys) | roofs are shifted by Δd = h · tan(θ) between the scenes (ground-only co-registration); a 10 m roof moves ~2 m more at 24.5° than at 14.2°, a 30 m roof ~6 m |
+| Polygon drawn ≥ 3 m inside the roof edges | the polygon stays on the roof in both scenes despite that shift |
+| Uniform surface: no solar panels, rooftop gardens, HVAC clusters, parked cars, construction | nothing that could change between 2021 and 2022 |
+| Not cloud / cloud shadow in either scene (check the 2022 cloud mask) | haze must not bias the reference |
+| Not shaded by taller buildings or trees in either scene | shadows differ between the dates |
+| Spread across the whole East overlap, with a mix of bright and dark roofs | the correction should hold everywhere and over the full brightness range |
+
+Draw the polygons in QGIS on the 2021 `0p60m` cutout, check each one on the 2022 cutout, and
+save as `data/vectors/picf_roofs.geojson` (EPSG:32635).
 
 ## 9. Config
 
