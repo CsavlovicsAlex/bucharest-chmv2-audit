@@ -1,2 +1,4 @@
 # data/vectors/
-OSM buildings/roads, Zone 1 / Zone 2 masks, AOIs and the 661 Parcul Grozăvești crowns (Role 3, Script 07).
+AOIs (Role 1), OSM buildings/roads, Zone 1 / Zone 2 masks and the 661 Parcul Grozăvești crowns (Role 3).
+
+Details: [INTERFACE.md §8](../../INTERFACE.md#8-datavectors).

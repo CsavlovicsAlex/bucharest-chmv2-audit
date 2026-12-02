@@ -48,11 +48,12 @@ bucharest-chmv2-audit/
 │   └── role3_audit/               # 07–09: negative controls, crown/control scoring, paper figures
 ├── figures/                       # 300 DPI figures for the paper
 ├── paper/                         # LaTeX manuscript
+├── INTERFACE.md                   # data contract between the roles (formats, names, I/O)
 ├── requirements.txt
 └── README.md
 ```
 
-**Data contract:** every raster and vector layer uses **EPSG:32635** (WGS 84 / UTM 35N).
+**Data contract:** every raster and vector layer uses **EPSG:32635** (WGS 84 / UTM 35N). All file formats, names and the inputs/outputs of each script are defined in **[INTERFACE.md](INTERFACE.md)**.
 
 ## Pipeline
 

@@ -1,4 +1,5 @@
 # data/
 
-Not committed — see `.gitignore`. Commercial VHR imagery is Masterclass-licensed and must stay local.
-All layers use EPSG:32635.
+Not committed (see `.gitignore`); only the READMEs are tracked. Commercial VHR imagery is Masterclass-licensed and must stay local.
+
+File formats, names and rules: [INTERFACE.md](../INTERFACE.md) (Sections 1–2).
