@@ -2,9 +2,11 @@ torch
 transformers>=5.10
 huggingface_hub
 numpy
+scipy
 rasterio
 geopandas
 shapely
+pyproj
 scikit-image
 osmnx
 matplotlib

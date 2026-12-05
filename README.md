@@ -19,7 +19,7 @@ In cities, off-nadir viewing angles make tall trees lean over streets, low sun a
 | # | Question | Data | Controlled → Tested |
 |---|----------|------|---------------------|
 | **RQ1** – Off-nadir geometry | How much does a ~10° jump in off-nadir angle (14.2° → 24.5°) shift tree footprints horizontally and destabilize predicted heights vertically? | KOMPSAT-3A East pair, 2021-07-29 vs. 2022-07-19 | Sensor (0.55 m), season, sun elevation (~63°) → off-nadir angle |
-| **RQ2** – Pixel scale (GSD) | CHMv2 expects ~0.60 m GSD. How does feeding native-resolution imagery bias urban tree heights? | Parcul Grozăvești, 661 crowns: Pléiades Neo 0.30 m, KOMPSAT-3A 0.55 m, SPOT 7 1.50 m, static WRI CHMv2 | Same crowns → native vs. resampled 0.60 m GSD |
+| **RQ2** – Pixel scale (GSD) | CHMv2 expects ~0.60 m GSD. How does feeding native-resolution imagery bias urban tree heights? | Parcul Grozăvești 661 crowns (`0.30 m`, `1.50 m`) + Parcul Carol I 3-sensor overlap (`0.30 m` Pléiades Neo, `0.55 m` KOMPSAT-3A, `1.50 m` SPOT 7, static WRI CHMv2 — see [INTERFACE.md §5.4](INTERFACE.md#54-dataset-audit-finding-roles-2--3-please-read--kompsat-3a-over-parcul-grozavesti)) | Same crowns / park canopy → native vs. resampled 0.60 m GSD |
 | **RQ3** – Negative controls | When CHMv2 predicts height on buildings/roads, how much is pure hallucination vs. off-nadir tree spillover? | OSM + Global Building Atlas footprints, VHR / Sentinel-2 NDVI mask | H_true = 0 m → Zone 1 (>15 m from trees) vs. Zone 2 (0–15 m), at 14.2° vs. 24.5° |
 | *Stretch* – Solar azimuth | How do noon vs. afternoon shadows change heights and false positives? | Pléiades Neo 2023-08-02 vs. KOMPSAT-3A West 2022-06-22 | Common 0.60 m GSD → shadow direction |
 
