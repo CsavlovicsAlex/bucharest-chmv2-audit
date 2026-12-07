@@ -4,18 +4,20 @@
 
 Parse viewing and solar geometry from Masterclass satellite deliveries
 (KOMPSAT-3A *_Aux.xml, Pléiades Neo DIM_*.XML, and SPOT 7 metadata/rasters),
-compute theoretical off-nadir parallax factors tan(theta) and 2D crown shift
-vectors, and export the shared EPSG:32635 study area polygons.
+compute theoretical ground-incidence parallax factors tan(theta_inc) and 2D
+crown shift vectors, and export the shared EPSG:32635 study area polygons.
 
 Outputs (INTERFACE.md §5.3 & §8)
 --------------------------------
 1. data/processed/scene_metadata.csv
-   Columns: scene_id, sensor, date, time_utc, off_nadir_deg, sat_azimuth_deg,
-            sun_elevation_deg, sun_azimuth_deg, native_gsd_m, cloud_grade, source_file
+   Columns: scene_id, sensor, date, time_utc, off_nadir_deg, incidence_deg,
+            sat_azimuth_deg, sun_elevation_deg, sun_azimuth_deg, native_gsd_m,
+            cloud_grade, source_file
 2. data/processed/scene_parallax_summary.json
-   Per-scene tan(theta), 20 m reference tree displacement, KOMPSAT radiance
-   calibration constants, discovered band paths, and the 2D differential
-   parallax vector between the 2021 (14.2 deg) and 2022 (24.5 deg) East passes.
+   Per-scene tan(theta_inc) (using ground incidence angle), 20 m reference tree
+   displacement, KOMPSAT radiance calibration constants, discovered band paths,
+   and the 2D differential parallax vector between the 2021 (14.2 deg off-nadir /
+   15.4 deg incidence) and 2022 (24.5 deg off-nadir / 26.7 deg incidence) East passes.
 3. data/vectors/east_overlap_aoi.geojson
    1-polygon intersection of the 2021 and 2022 KOMPSAT-3A East valid footprints
    in EPSG:32635 (eroded by 10 m so co-registration shifts avoid border nodata).
@@ -58,6 +60,7 @@ CSV_COLUMNS = (
     "date",
     "time_utc",
     "off_nadir_deg",
+    "incidence_deg",
     "sat_azimuth_deg",
     "sun_elevation_deg",
     "sun_azimuth_deg",
@@ -65,6 +68,13 @@ CSV_COLUMNS = (
     "cloud_grade",
     "source_file",
 )
+
+EARTH_MEAN_RADIUS_KM = 6371.0
+DEFAULT_SAT_ALTITUDE_KM: dict[str, float] = {
+    "kompsat": 528.0,
+    "pleiades": 620.0,
+    "spot7": 694.0,
+}
 
 # Canonical KOMPSAT-3A frame -> (area_tag, cloud_grade, off_nadir_deg, sun_elev_deg)
 # from 01_DATA_GUIDE.pdf §3.1 (used as validation / fallback when optional tags are omitted).
@@ -96,37 +106,59 @@ def circular_mean_deg(angles_deg: Sequence[float]) -> float:
     return mean_rad * (180.0 / math.pi) % 360.0
 
 
-def parallax_factor(off_nadir_deg: float | None) -> float | None:
-    """Return tan(theta) for an off-nadir viewing angle theta in degrees."""
+def off_nadir_to_incidence_deg(
+    off_nadir_deg: float | None,
+    altitude_km: float = DEFAULT_SAT_ALTITUDE_KM["kompsat"],
+    earth_radius_km: float = EARTH_MEAN_RADIUS_KM,
+) -> float | None:
+    """Convert spacecraft off-nadir angle to ground incidence (view zenith) angle.
+
+    Because Earth is curved, the viewing angle from the local vertical at the
+    target (`incidence_deg`) exceeds the off-nadir angle at the satellite:
+        sin(incidence) = ((R + H) / R) * sin(off_nadir)
+    """
     if off_nadir_deg is None or math.isnan(off_nadir_deg):
         return None
-    return math.tan(math.radians(float(off_nadir_deg)))
+    sin_inc = ((float(earth_radius_km) + float(altitude_km)) / float(earth_radius_km)) * math.sin(
+        math.radians(abs(float(off_nadir_deg)))
+    )
+    if sin_inc > 1.0:
+        return None
+    return math.degrees(math.asin(sin_inc))
 
 
-def relief_displacement_m(height_m: float, off_nadir_deg: float) -> float:
-    """Horizontal radial displacement Delta_d = h * tan(theta) on a flat DTM."""
-    return float(height_m) * math.tan(math.radians(float(off_nadir_deg)))
+def parallax_factor(incidence_deg: float | None) -> float | None:
+    """Return tan(theta_inc) for a ground incidence (view zenith) angle in degrees."""
+    if incidence_deg is None or math.isnan(incidence_deg):
+        return None
+    return math.tan(math.radians(float(incidence_deg)))
+
+
+def relief_displacement_m(height_m: float, incidence_deg: float) -> float:
+    """Horizontal radial displacement Delta_d = h * tan(theta_inc) on a flat DTM."""
+    return float(height_m) * math.tan(math.radians(float(incidence_deg)))
 
 
 def parallax_vector_per_m(
-    off_nadir_deg: float | None,
+    incidence_deg: float | None,
     sat_azimuth_deg: float | None,
 ) -> tuple[float, float] | None:
     """(dx_east, dy_north) displacement per 1 m of tree height in EPSG:32635.
 
-    Physical convention: `sat_azimuth_deg` is the target-to-satellite azimuth
-    measured clockwise from North (0 = North, 90 = East). On a bare-earth DTM,
-    an elevated tree top projects radially AWAY from the satellite nadir point,
-    along azimuth `(sat_azimuth_deg + 180) % 360`.
+    Physical convention: `incidence_deg` is the ground incidence (view zenith)
+    angle measured from the local vertical at the target, and `sat_azimuth_deg`
+    is the target-to-satellite azimuth measured clockwise from North (0 = North,
+    90 = East). On a bare-earth DTM, an elevated tree top projects radially AWAY
+    from the satellite nadir point, along `(sat_azimuth_deg + 180) % 360`.
     """
     if (
-        off_nadir_deg is None
+        incidence_deg is None
         or sat_azimuth_deg is None
-        or math.isnan(off_nadir_deg)
+        or math.isnan(incidence_deg)
         or math.isnan(sat_azimuth_deg)
     ):
         return None
-    t = math.tan(math.radians(float(off_nadir_deg)))
+    t = math.tan(math.radians(float(incidence_deg)))
     lean_az_rad = math.radians((float(sat_azimuth_deg) + 180.0) % 360.0)
     dx_east = t * math.sin(lean_az_rad)
     dy_north = t * math.cos(lean_az_rad)
@@ -134,18 +166,22 @@ def parallax_vector_per_m(
 
 
 def differential_parallax_summary(
-    theta_ref_deg: float,
+    incidence_ref_deg: float,
     sat_az_ref_deg: float | None,
-    theta_tgt_deg: float,
+    incidence_tgt_deg: float,
     sat_az_tgt_deg: float | None,
     reference_tree_h_m: float = 20.0,
+    off_nadir_ref_deg: float | None = None,
+    off_nadir_tgt_deg: float | None = None,
 ) -> dict[str, object]:
-    """Compute scalar and 2D vector parallax differences (target minus reference)."""
-    tan_ref = math.tan(math.radians(theta_ref_deg))
-    tan_tgt = math.tan(math.radians(theta_tgt_deg))
+    """Compute scalar and 2D vector parallax differences (target minus reference) using ground incidence angles."""
+    tan_ref = math.tan(math.radians(incidence_ref_deg))
+    tan_tgt = math.tan(math.radians(incidence_tgt_deg))
     out: dict[str, object] = {
-        "theta_ref_deg": round(float(theta_ref_deg), 4),
-        "theta_tgt_deg": round(float(theta_tgt_deg), 4),
+        "incidence_ref_deg": round(float(incidence_ref_deg), 4),
+        "incidence_tgt_deg": round(float(incidence_tgt_deg), 4),
+        "theta_ref_deg": round(float(incidence_ref_deg), 4),
+        "theta_tgt_deg": round(float(incidence_tgt_deg), 4),
         "tan_theta_ref": round(tan_ref, 6),
         "tan_theta_tgt": round(tan_tgt, 6),
         "delta_tan_scalar": round(tan_tgt - tan_ref, 6),
@@ -154,8 +190,12 @@ def differential_parallax_summary(
         "displacement_tgt_m": round(reference_tree_h_m * tan_tgt, 3),
         "delta_radial_displacement_m": round(reference_tree_h_m * (tan_tgt - tan_ref), 3),
     }
-    v_ref = parallax_vector_per_m(theta_ref_deg, sat_az_ref_deg)
-    v_tgt = parallax_vector_per_m(theta_tgt_deg, sat_az_tgt_deg)
+    if off_nadir_ref_deg is not None:
+        out["off_nadir_ref_deg"] = round(float(off_nadir_ref_deg), 4)
+    if off_nadir_tgt_deg is not None:
+        out["off_nadir_tgt_deg"] = round(float(off_nadir_tgt_deg), 4)
+    v_ref = parallax_vector_per_m(incidence_ref_deg, sat_az_ref_deg)
+    v_tgt = parallax_vector_per_m(incidence_tgt_deg, sat_az_tgt_deg)
     if v_ref is not None and v_tgt is not None:
         ddx = v_tgt[0] - v_ref[0]
         ddy = v_tgt[1] - v_ref[1]
@@ -326,6 +366,7 @@ class SceneRecord:
     date: str
     time_utc: str
     off_nadir_deg: float | None
+    incidence_deg: float | None
     sat_azimuth_deg: float | None
     sun_elevation_deg: float | None
     sun_azimuth_deg: float | None
@@ -350,6 +391,7 @@ class SceneRecord:
             "date": self.date,
             "time_utc": self.time_utc,
             "off_nadir_deg": _fmt(self.off_nadir_deg, 2),
+            "incidence_deg": _fmt(self.incidence_deg, 2),
             "sat_azimuth_deg": _fmt(self.sat_azimuth_deg, 2),
             "sun_elevation_deg": _fmt(self.sun_elevation_deg, 2),
             "sun_azimuth_deg": _fmt(self.sun_azimuth_deg, 2),
@@ -489,21 +531,18 @@ def parse_kompsat_aux_xml(
             if not time_utc:
                 time_utc = parsed_dt[1]
 
-    # Viewing off-nadir angle (theta): prefer KARI <Angle>/<OffNadir> (matches 14.2 vs 24.5 deg table),
-    # while also recording ground <Angle>/<Incidence> in extra.
+    # Spacecraft off-nadir angle vs. ground target incidence (view zenith) angle:
+    # keep off_nadir strictly as the angle at the satellite (<Angle>/<OffNadir> or Roll/Pitch),
+    # and fill incidence_deg from <Angle>/<Incidence> (or spherical Earth conversion if absent).
     off_nadir = _find_first_float(
         root,
         (
             "Angle/OffNadir",
             "OffNadirAngle",
             "OffNadir",
-            "Angle/Incidence",
-            "IncidenceAngle",
             "TiltAngle",
-            "ViewingIncidenceAngle",
         ),
     )
-    ground_incidence = _find_first_float(root, ("Angle/Incidence", "IncidenceAngle"))
     if off_nadir is None:
         roll = _find_first_float(root, ("RollTiltAngle", "RollAngle", "Angle/Roll"))
         pitch = _find_first_float(root, ("PitchTiltAngle", "PitchAngle", "Angle/Pitch"))
@@ -512,12 +551,32 @@ def parse_kompsat_aux_xml(
             off_nadir = math.degrees(math.acos(max(-1.0, min(1.0, cos_total))))
         elif roll is not None:
             off_nadir = abs(roll)
-    if off_nadir is None:
-        elev = _find_first_float(root, ("SatelliteElevation", "ElevationAngle"))
-        if elev is not None and 30.0 <= elev <= 90.0:
-            off_nadir = 90.0 - elev
     if off_nadir is not None:
         off_nadir = abs(off_nadir)
+
+    incidence = _find_first_float(
+        root,
+        (
+            "Angle/Incidence",
+            "IncidenceAngle",
+            "ViewingIncidenceAngle",
+        ),
+    )
+    if incidence is None:
+        elev = _find_first_float(root, ("Angle/Elevation", "SatelliteElevation", "ElevationAngle"))
+        if elev is not None and 30.0 <= elev <= 90.0:
+            incidence = 90.0 - elev
+    if incidence is not None:
+        incidence = abs(incidence)
+
+    sat_alt_km = _find_first_float(
+        root,
+        ("SatellitePosition/Altitude", "SatelliteAltitude", "Altitude"),
+    )
+    if sat_alt_km is not None and sat_alt_km > 10_000.0:
+        sat_alt_km = sat_alt_km / 1000.0
+    if sat_alt_km is None or not (100.0 <= sat_alt_km <= 2000.0):
+        sat_alt_km = DEFAULT_SAT_ALTITUDE_KM["kompsat"]
 
     sat_az = _find_first_float(
         root,
@@ -574,6 +633,8 @@ def parse_kompsat_aux_xml(
     known = KOMPSAT_KNOWN_FRAMES.get(frame, {})
     if off_nadir is None and "off_nadir_deg" in known:
         off_nadir = float(known["off_nadir_deg"])
+    if incidence is None and off_nadir is not None:
+        incidence = off_nadir_to_incidence_deg(off_nadir, altitude_km=sat_alt_km)
     if sun_elev is None and "sun_elevation_deg" in known:
         sun_elev = float(known["sun_elevation_deg"])
     if not cloud_grade and "cloud_grade" in known:
@@ -616,6 +677,7 @@ def parse_kompsat_aux_xml(
         date=date_iso,
         time_utc=time_utc,
         off_nadir_deg=off_nadir,
+        incidence_deg=incidence,
         sat_azimuth_deg=sat_az,
         sun_elevation_deg=sun_elev,
         sun_azimuth_deg=sun_az,
@@ -628,7 +690,7 @@ def parse_kompsat_aux_xml(
         extra={
             "frame": frame,
             "orbit": id_info.get("orbit", ""),
-            "ground_incidence_deg": ground_incidence,
+            "satellite_altitude_km": sat_alt_km,
         },
     )
 
@@ -665,8 +727,12 @@ def parse_dimap_xml(
     raw_time = _find_first_text(root, ("IMAGING_TIME",)) or ""
     time_utc = raw_time.rstrip("Z").split(".")[0] if raw_time else ""
 
-    # Located geometric values across the scene grid
+    # Located geometric values across the scene grid.
+    # DIMAP INCIDENCE_ANGLE is the ground target incidence angle, whereas VIEWING_ANGLE
+    # (when provided, e.g. Pléiades Neo DIMAP v2) is the true spacecraft off-nadir angle.
     inc_vals: list[float] = []
+    view_vals: list[float] = []
+    alt_vals: list[float] = []
     sat_az_vals: list[float] = []
     sun_el_vals: list[float] = []
     sun_az_vals: list[float] = []
@@ -674,6 +740,8 @@ def parse_dimap_xml(
     for loc in root.findall(".//Located_Geometric_Values"):
         for tag, bucket in (
             ("INCIDENCE_ANGLE", inc_vals),
+            ("VIEWING_ANGLE", view_vals),
+            ("SATELLITE_ALTITUDE", alt_vals),
             ("AZIMUTH_ANGLE", sat_az_vals),
             ("SUN_ELEVATION", sun_el_vals),
             ("SUN_AZIMUTH", sun_az_vals),
@@ -685,7 +753,29 @@ def parse_dimap_xml(
                 except ValueError:
                     pass
 
-    off_nadir = float(np.mean(inc_vals)) if inc_vals else _find_first_float(root, ("INCIDENCE_ANGLE", "VIEWING_ANGLE"))
+    raw_off_nadir = (
+        float(np.mean(np.abs(view_vals)))
+        if view_vals
+        else _find_first_float(root, ("VIEWING_ANGLE", "OFF_NADIR_ANGLE"))
+    )
+    off_nadir = abs(raw_off_nadir) if raw_off_nadir is not None else None
+
+    raw_incidence = (
+        float(np.mean(np.abs(inc_vals)))
+        if inc_vals
+        else _find_first_float(root, ("INCIDENCE_ANGLE",))
+    )
+    incidence = abs(raw_incidence) if raw_incidence is not None else None
+
+    sat_alt_km = float(np.mean(alt_vals)) if alt_vals else _find_first_float(root, ("SATELLITE_ALTITUDE",))
+    if sat_alt_km is not None and sat_alt_km > 10_000.0:
+        sat_alt_km = sat_alt_km / 1000.0
+    if sat_alt_km is None or not (100.0 <= sat_alt_km <= 2000.0):
+        sat_alt_km = DEFAULT_SAT_ALTITUDE_KM.get(sensor, 620.0)
+
+    if incidence is None and off_nadir is not None:
+        incidence = off_nadir_to_incidence_deg(off_nadir, altitude_km=sat_alt_km)
+
     sat_az = circular_mean_deg(sat_az_vals) if sat_az_vals else _find_first_float(root, ("AZIMUTH_ANGLE", "ORIENTATION_ANGLE"))
     sun_elev = float(np.mean(sun_el_vals)) if sun_el_vals else _find_first_float(root, ("SUN_ELEVATION",))
     sun_az = circular_mean_deg(sun_az_vals) if sun_az_vals else _find_first_float(root, ("SUN_AZIMUTH",))
@@ -735,6 +825,7 @@ def parse_dimap_xml(
         date=date_iso,
         time_utc=time_utc,
         off_nadir_deg=off_nadir,
+        incidence_deg=incidence,
         sat_azimuth_deg=sat_az,
         sun_elevation_deg=sun_elev,
         sun_azimuth_deg=sun_az,
@@ -743,6 +834,7 @@ def parse_dimap_xml(
         source_file=src_label,
         area=area_override,
         footprint_utm35=footprint_utm,
+        extra={"satellite_altitude_km": sat_alt_km},
     )
 
 
@@ -766,14 +858,21 @@ def parse_spot7_without_dim(
 
     sun_el, sun_az = solar_position(date_iso, time_utc)
     off_nadir = cfg_spot.get("off_nadir_deg")
+    incidence = cfg_spot.get("incidence_deg")
     sat_az = cfg_spot.get("sat_azimuth_deg")
+    off_nadir_f = float(off_nadir) if off_nadir is not None else None
+    incidence_f = float(incidence) if incidence is not None else None
+    if incidence_f is None and off_nadir_f is not None:
+        alt_km = float(cfg_spot.get("altitude_km", DEFAULT_SAT_ALTITUDE_KM["spot7"]))
+        incidence_f = off_nadir_to_incidence_deg(off_nadir_f, altitude_km=alt_km)
 
     return SceneRecord(
         scene_id=f"spot7_groz_{ymd}",
         sensor="spot7",
         date=date_iso,
         time_utc=time_utc.split(".")[0],
-        off_nadir_deg=float(off_nadir) if off_nadir is not None else None,
+        off_nadir_deg=off_nadir_f,
+        incidence_deg=incidence_f,
         sat_azimuth_deg=float(sat_az) if sat_az is not None else None,
         sun_elevation_deg=sun_el,
         sun_azimuth_deg=sun_az,
@@ -1117,8 +1216,8 @@ def build_parallax_summary(records: Sequence[SceneRecord], cfg: dict) -> dict[st
     by_id = {r.scene_id: r for r in records}
 
     for rec in records:
-        t_val = parallax_factor(rec.off_nadir_deg)
-        vec = parallax_vector_per_m(rec.off_nadir_deg, rec.sat_azimuth_deg)
+        t_val = parallax_factor(rec.incidence_deg)
+        vec = parallax_vector_per_m(rec.incidence_deg, rec.sat_azimuth_deg)
         rad = rec.radiance_calibration or (default_rad if rec.sensor == "kompsat" else {})
         scenes_out[rec.scene_id] = {
             **rec.to_csv_row(),
@@ -1134,12 +1233,14 @@ def build_parallax_summary(records: Sequence[SceneRecord], cfg: dict) -> dict[st
     summary: dict[str, object] = {"crs": TARGET_CRS, "scenes": scenes_out}
     r21 = by_id.get("kompsat_east_20210729")
     r22 = by_id.get("kompsat_east_20220719")
-    if r21 and r22 and r21.off_nadir_deg is not None and r22.off_nadir_deg is not None:
+    if r21 and r22 and r21.incidence_deg is not None and r22.incidence_deg is not None:
         summary["east_pair_differential_parallax"] = differential_parallax_summary(
-            r21.off_nadir_deg,
+            r21.incidence_deg,
             r21.sat_azimuth_deg,
-            r22.off_nadir_deg,
+            r22.incidence_deg,
             r22.sat_azimuth_deg,
+            off_nadir_ref_deg=r21.off_nadir_deg,
+            off_nadir_tgt_deg=r22.off_nadir_deg,
         )
     return summary
 

@@ -29,8 +29,9 @@ SAMPLE_KOMPSAT_XML = """<?xml version="1.0" encoding="UTF-8"?>
     <Start>2022-07-19T11:39:17.120Z</Start>
   </ImagingTime>
   <Angle>
-    <Incidence>24.52</Incidence>
-    <Azimuth>212.40</Azimuth>
+    <Incidence>26.74</Incidence>
+    <OffNadir>24.53</OffNadir>
+    <Azimuth>261.63</Azimuth>
   </Angle>
   <SunAngle>
     <Elevation>63.18</Elevation>
@@ -115,20 +116,33 @@ SAMPLE_PNEO_DIM_XML = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
-def test_parallax_displacement_matches_paper_constants():
-    d_14 = s01.relief_displacement_m(20.0, 14.2)
-    d_24 = s01.relief_displacement_m(20.0, 24.5)
-    assert math.isclose(d_14, 5.06, abs_tol=0.05)
-    assert math.isclose(d_24, 9.11, abs_tol=0.05)
+def test_off_nadir_to_incidence_and_parallax_displacement():
+    inc_21 = s01.off_nadir_to_incidence_deg(14.21, altitude_km=528.0)
+    inc_22 = s01.off_nadir_to_incidence_deg(24.53, altitude_km=528.0)
+    assert math.isclose(inc_21, 15.42, abs_tol=0.03)
+    assert math.isclose(inc_22, 26.72, abs_tol=0.03)
+
+    d_21 = s01.relief_displacement_m(20.0, inc_21)
+    d_22 = s01.relief_displacement_m(20.0, inc_22)
+    assert math.isclose(d_21, 5.51, abs_tol=0.03)
+    assert math.isclose(d_22, 10.07, abs_tol=0.03)
 
     # Satellite in South (az=180) -> tree leans North (+dy, dx ~ 0)
-    dx, dy = s01.parallax_vector_per_m(24.5, 180.0)
+    dx, dy = s01.parallax_vector_per_m(inc_22, 180.0)
     assert abs(dx) < 1e-12
-    assert math.isclose(dy, math.tan(math.radians(24.5)), rel_tol=1e-9)
+    assert math.isclose(dy, math.tan(math.radians(inc_22)), rel_tol=1e-9)
 
-    diff = s01.differential_parallax_summary(14.2, 200.0, 24.5, 210.0, reference_tree_h_m=20.0)
-    assert math.isclose(diff["delta_radial_displacement_m"], d_24 - d_14, abs_tol=0.01)
-    assert diff["vector_tree_shift_m"]["magnitude_m"] > 3.5
+    diff = s01.differential_parallax_summary(
+        inc_21,
+        193.54,
+        inc_22,
+        261.63,
+        reference_tree_h_m=20.0,
+        off_nadir_ref_deg=14.21,
+        off_nadir_tgt_deg=24.53,
+    )
+    assert math.isclose(diff["delta_radial_displacement_m"], d_22 - d_21, abs_tol=0.01)
+    assert math.isclose(diff["vector_tree_shift_m"]["magnitude_m"], 9.50, abs_tol=0.05)
 
 
 def test_circular_mean_wraps_across_north():
@@ -163,8 +177,9 @@ def test_parse_kompsat_aux_xml_extracts_geometry_and_radiance():
     assert rec.sensor == "kompsat"
     assert rec.date == "2022-07-19"
     assert rec.time_utc == "11:39:17"
-    assert math.isclose(rec.off_nadir_deg, 24.52, abs_tol=1e-4)
-    assert math.isclose(rec.sat_azimuth_deg, 212.40, abs_tol=1e-4)
+    assert math.isclose(rec.off_nadir_deg, 24.53, abs_tol=1e-4)
+    assert math.isclose(rec.incidence_deg, 26.74, abs_tol=1e-4)
+    assert math.isclose(rec.sat_azimuth_deg, 261.63, abs_tol=1e-4)
     assert math.isclose(rec.sun_elevation_deg, 63.18, abs_tol=1e-4)
     assert rec.cloud_grade == "C"
     assert math.isclose(rec.radiance_calibration["Red"]["gain"], 0.0229)
@@ -173,32 +188,53 @@ def test_parse_kompsat_aux_xml_extracts_geometry_and_radiance():
 
     row = rec.to_csv_row()
     assert tuple(row.keys()) == s01.CSV_COLUMNS
+    assert row["off_nadir_deg"] == "24.53"
+    assert row["incidence_deg"] == "26.74"
 
 
-def test_parse_kompsat_roll_pitch_fallback():
+def test_parse_kompsat_roll_pitch_and_spherical_incidence_fallback():
     xml = """<AuxData>
       <ProductName>K3A_20210729112515_35023_00114588_L1G</ProductName>
       <RollTiltAngle>-10.0</RollTiltAngle>
       <PitchTiltAngle>10.1</PitchTiltAngle>
+      <SatellitePosition><Altitude>533.0</Altitude></SatellitePosition>
     </AuxData>"""
     rec = s01.parse_kompsat_aux_xml(xml)
-    expected = math.degrees(math.acos(math.cos(math.radians(10.0)) * math.cos(math.radians(10.1))))
-    assert math.isclose(rec.off_nadir_deg, expected, abs_tol=1e-3)
+    expected_off = math.degrees(math.acos(math.cos(math.radians(10.0)) * math.cos(math.radians(10.1))))
+    expected_inc = s01.off_nadir_to_incidence_deg(expected_off, altitude_km=533.0)
+    assert math.isclose(rec.off_nadir_deg, expected_off, abs_tol=1e-3)
+    assert math.isclose(rec.incidence_deg, expected_inc, abs_tol=1e-3)
+    assert rec.incidence_deg > rec.off_nadir_deg
     assert rec.scene_id == "kompsat_east_20210729"
 
 
-def test_parse_dimap_xml_handles_namespaces_and_circular_azimuth():
+def test_parse_dimap_xml_keeps_off_nadir_blank_when_viewing_angle_absent():
     rec = s01.parse_dimap_xml(SAMPLE_PNEO_DIM_XML)
     assert rec.scene_id == "pleiades_groz_20230802"
     assert rec.sensor == "pleiades"
     assert rec.date == "2023-08-02"
     assert rec.time_utc == "09:14:22"
-    assert math.isclose(rec.off_nadir_deg, 11.4, abs_tol=1e-4)
+    assert rec.off_nadir_deg is None
+    assert rec.to_csv_row()["off_nadir_deg"] == ""
+    assert math.isclose(rec.incidence_deg, 11.4, abs_tol=1e-4)
     assert rec.sat_azimuth_deg < 1e-4 or rec.sat_azimuth_deg > 359.999
     assert math.isclose(rec.sun_elevation_deg, 57.5, abs_tol=1e-4)
     assert rec.native_gsd_m == 0.30
     assert rec.cloud_grade == "0.09%"
     assert len(rec.footprint_utm35) == 5
+
+
+def test_parse_dimap_xml_separates_viewing_angle_and_incidence_angle():
+    xml_with_viewing = SAMPLE_PNEO_DIM_XML.replace(
+        "<INCIDENCE_ANGLE>11.2</INCIDENCE_ANGLE>",
+        "<VIEWING_ANGLE>10.2</VIEWING_ANGLE><INCIDENCE_ANGLE>11.2</INCIDENCE_ANGLE>",
+    ).replace(
+        "<INCIDENCE_ANGLE>11.6</INCIDENCE_ANGLE>",
+        "<VIEWING_ANGLE>10.6</VIEWING_ANGLE><INCIDENCE_ANGLE>11.6</INCIDENCE_ANGLE>",
+    )
+    rec = s01.parse_dimap_xml(xml_with_viewing)
+    assert math.isclose(rec.off_nadir_deg, 10.4, abs_tol=1e-4)
+    assert math.isclose(rec.incidence_deg, 11.4, abs_tol=1e-4)
 
 
 def test_parse_spot7_without_dim(tmp_path):
@@ -227,7 +263,9 @@ def test_end_to_end_discovery_and_aoi_export(tmp_path):
 
     xml_21 = SAMPLE_KOMPSAT_XML.replace("K3A_20220719113917_40388_00046443_L1G", "K3A_20210729112515_35023_00114588_L1G")
     xml_21 = xml_21.replace("2022-07-19T11:39:17.120Z", "2021-07-29T11:25:15.000Z")
-    xml_21 = xml_21.replace("<Incidence>24.52</Incidence>", "<Incidence>14.20</Incidence>")
+    xml_21 = xml_21.replace("<Incidence>26.74</Incidence>", "<Incidence>15.42</Incidence>")
+    xml_21 = xml_21.replace("<OffNadir>24.53</OffNadir>", "<OffNadir>14.21</OffNadir>")
+    xml_21 = xml_21.replace("<Azimuth>261.63</Azimuth>", "<Azimuth>193.54</Azimuth>")
     xml_21 = xml_21.replace("<CloudGrade>C</CloudGrade>", "<CloudGrade>A</CloudGrade>")
     (k21 / "K3A_20210729112515_35023_00114588_L1G_Aux.xml").write_text(xml_21, encoding="utf-8")
     (k22 / "K3A_20220719113917_40388_00046443_L1G_Aux.xml").write_text(SAMPLE_KOMPSAT_XML, encoding="utf-8")
@@ -239,12 +277,25 @@ def test_end_to_end_discovery_and_aoi_export(tmp_path):
     written = s01.run(args, cfg={})
 
     assert (proc / "scene_metadata.csv").exists()
+    assert (proc / "scene_parallax_summary.json").exists()
     assert (vec / "east_overlap_aoi.geojson").exists()
     assert (vec / "grozavesti_park_aoi.geojson").exists()
 
     with open(proc / "scene_metadata.csv", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     assert len(rows) == 3
+    by_sid = {r["scene_id"]: r for r in rows}
+    assert by_sid["kompsat_east_20210729"]["off_nadir_deg"] == "14.21"
+    assert by_sid["kompsat_east_20210729"]["incidence_deg"] == "15.42"
+    assert by_sid["pleiades_groz_20230802"]["off_nadir_deg"] == ""
+    assert by_sid["pleiades_groz_20230802"]["incidence_deg"] == "11.40"
+
+    summary = json.loads((proc / "scene_parallax_summary.json").read_text(encoding="utf-8"))
+    assert math.isclose(
+        summary["east_pair_differential_parallax"]["displacement_tgt_m"],
+        20.0 * math.tan(math.radians(26.74)),
+        abs_tol=0.01,
+    )
     east_doc = json.loads((vec / "east_overlap_aoi.geojson").read_text(encoding="utf-8"))
     assert east_doc["features"][0]["geometry"]["type"] == "Polygon"
     assert "east_overlap_aoi" in written
