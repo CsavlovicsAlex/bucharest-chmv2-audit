@@ -65,7 +65,7 @@ predictions/ kompsat_east_20220719_0p60m_picf_chmv2.tif   Role 2, Script 05
 |--------|-------|-------|--------|
 | 01 `parse_metadata_and_overlap` | Role 1 | `raw/` tiles + `_Aux.xml` / `.DIM` + `06_Vector_Data` | `processed/scene_metadata.csv`, `processed/scene_parallax_summary.json`, `vectors/*_aoi.geojson` |
 | 02 `cloud_mask_and_coregister` | Role 1 | raw East tiles, `east_overlap_aoi.geojson` | `processed/coregistration_east.json`, raw East cloud mask |
-| 03 `resample_and_export_cutouts` | Role 1 | raw tiles, `coregistration_east.json`, AOIs | `processed/<sensor>_<area>_<date>_<gsd>.tif` + `*_cloudmask.tif` |
+| 03 `resample_and_export_cutouts` | Role 1 | raw tiles, `coregistration_east.json`, AOIs | `processed/<sensor>_<area>_<date>_<gsd>.tif` + `*_cloudmask.tif`, `processed/registration_validation_east.json` |
 | 04 `picf_radiometric_match` | Role 2 | East cutouts + cloud masks, `vectors/picf_roofs.geojson` | `processed/*_picf.tif`, `processed/*_raw8.tif` |
 | 05 `chmv2_sliding_inference` | Role 2 | cutouts (`*_picf.tif` for East), cloud masks | `predictions/*_chmv2.tif` |
 | 06 `fetch_static_wri_chmv2` | Role 2 | AOIs or cutouts (for the grid), internet | `predictions/static_wri_chmv2_*.tif`, cache in `raw/wri_chmv2/` |
@@ -109,17 +109,18 @@ Confirmed by Role 1 against `01_DATA_GUIDE.pdf`.
 
 | Property | Value |
 |----------|-------|
-| Grid | **identical** to the cutout it belongs to (detected in Script 02 and warped onto both `0p55m` and `0p60m` cutout grids in Script 03) |
+| Grid | **identical** to the cutout it belongs to (detected in Script 02 on the ground-aligned `2021` reference frame and warped onto both `0p55m` and `0p60m` cutout grids in Script 03 without double-shifting; tagged `coordinate_frame="aligned_to_reference_2021"`) |
 | Data type | `uint8`, 1 band |
 | Values | **`1` = cloud or cloud shadow (exclude)**, `0` = clear |
 
 ### 5.3 Scene metadata & registration diagnostics (Role 1, Scripts 01–02)
 
 - `scene_metadata.csv` — one row per scene, columns:
-  `scene_id, sensor, date, time_utc, off_nadir_deg, sat_azimuth_deg, sun_elevation_deg, sun_azimuth_deg, native_gsd_m, cloud_grade, source_file`.
-  `scene_id` is the file-name prefix, e.g. `kompsat_east_20220719`.
-- `scene_parallax_summary.json` — per-scene `tan_theta`, expected 20 m tree displacement, and 2D differential parallax vector between the 2021 and 2022 East passes.
-- `coregistration_east.json` — sub-pixel ground-plane shift `(dx_m, dy_m)` applying `2022 -> 2021`, tie-point count, and pre/post ground RMSE.
+  `scene_id, sensor, date, time_utc, off_nadir_deg, incidence_deg, sat_azimuth_deg, sun_elevation_deg, sun_azimuth_deg, native_gsd_m, cloud_grade, source_file`.
+  `scene_id` is the file-name prefix, e.g. `kompsat_east_20220719`. `off_nadir_deg` holds the spacecraft off-nadir angle (`Angle/OffNadir` in KOMPSAT, `VIEWING_ANGLE` in DIMAP v2; left blank if omitted), whereas `incidence_deg` holds the ground target incidence / view zenith angle (`Angle/Incidence` in KOMPSAT, `INCIDENCE_ANGLE` in DIMAP, or spherical-Earth fallback from `off_nadir_deg` if missing).
+- `scene_parallax_summary.json` — per-scene `tan_theta` (`tan(incidence_deg)`), expected 20 m tree displacement (`Δd = h · tan(θ_inc)`), and 2D differential parallax vector between the 2021 and 2022 East passes.
+- `coregistration_east.json` — sub-pixel ground-plane shift `(dx_m, dy_m)` applying `2022 -> 2021`, tie-point count, `initial_offset_m`, `inlier_scatter_m`, leave-one-out `holdout_rmse_m`, 2D `affine_trend` slopes, `raw_cloudmask_coordinate_frame` (`"aligned_to_reference_2021"`), and post-export `independent_check` summary.
+- `registration_validation_east.json` & `registration_residuals_east.png` — independent registration accuracy check measured by Script 03 on `256 × 256` flat-ground patches of the exported `0p60m` East cutouts that do not overlap any Script 02 fit window, plus residual-vs-Easting/Northing trend plots.
 
 ### 5.4 Dataset audit finding (Roles 2 & 3 please read!) — KOMPSAT-3A over Parcul Grozăvești
 
@@ -132,8 +133,8 @@ Pixel-level verification by Role 1 discovered an inaccuracy in the Masterclass `
   1. **Individual Crown Level (`groz` — 661 Parcul Grozăvești crowns)**: Run & score **Pléiades Neo (`0.30 m` vs. `0.60 m`)**, **SPOT 7 (`1.50 m` vs. `0.60 m`)**, and **Static Meta/WRI CHMv2 (`~0.85 m`)** across `grozavesti_crowns.geojson` (already exported in `EPSG:32635` by Script 01).
   2. **True 3-Sensor Same-Park Overlap (`carol` — Parcul Carol I, `900 × 900 m`, `45%` mature tree canopy, `0%` cloud)**: Inside the `7.76 km²` triple intersection of Pléiades Neo ∩ KOMPSAT-3A `2021-08-25` ∩ full SPOT 7 `.JP2` *(note: Parcul Izvor's northern half crosses `2021-08-25`'s rotated top scan edge, whereas Parcul Carol I `[427440, 4918150, 428340, 4919050]` is 100% inside all three sensors)*, Role 1 exported all **6 co-registered cutouts** (`pleiades_carol_20230802_{0p30m,0p60m}`, `kompsat_carol_20210825_{0p55m,0p60m}`, `spot7_carol_20210820_{1p50m,0p60m}`). Here KOMPSAT-3A (`2021-08-25`) and SPOT 7 (`2021-08-20`) were acquired **just 5 days apart**, and all three `0p60m` rasters share an identical `1500 × 1501` grid!
 - **Verified East Bucharest physics & registration numbers for Paper §2, §3 & §4**:
-  - Un-orthorectified KARI L1G offset (`2022 - 2021`): `dE = +21.184 m, dN = -11.686 m` (`AverageHeight = 67.00 m` in 2021 vs. `60.66 m` in 2022); two-stage flat-ground phase correlation reduced ground RMSE from **`24.19 m` to `0.046 m` (`0.08 px`)**.
-  - Viewing geometry (`2021` vs. `2022`): `off_nadir = 14.21°` (`sat_az = 193.54°`) vs. `24.53°` (`sat_az = 261.63°`). Because both off-nadir tilt and satellite azimuth rotate between passes, a `20 m` tree top undergoes a theoretical **2D vector shift of `8.63 m` (`+7.85 m` East, `-3.60 m` North, azimuth `114.6°` ESE)** in addition to the `+4.06 m` scalar radial difference (`5.07 m -> 9.13 m`).
+  - Un-orthorectified KARI L1G offset (`2022 - 2021`, `AverageHeight = 67.00 m` in 2021 vs. `60.66 m` in 2022): solved uniform translation `dE = +20.786 m, dN = -11.534 m` (**initial L1G offset `23.76 m`**; **tie-point inlier scatter `0.304 m`** across `n = 14` inliers of `22` high-SNR / `32` candidate patches; **leave-one-out tie-point hold-out RMSE `0.312 m`**, median `0.155 m`). On **`28` independent post-export `0p60m` hold-out patches** spanning `8.2 km` (excluding all fit windows), the **median residual shift is `(-0.06 m East, +0.03 m North)`** (median magnitude **`0.57 m` / `0.94 px`**, robust RMSE **`1.08 m` / `1.80 px`** across `25/28` patches, reflecting un-orthorectified L1G terrain undulations around KARI's constant-height projection plane). Fitting a 2D affine model barely changes residual scatter (`0.304 m -> 0.299 m` on tie points; `1.02 m -> 0.97 m` on independent patches, slopes `≤ 0.01–0.11 m/km`), confirming no systematic rotation or scale drift across the East AOI. Aligning before temporal cloud/shadow screening and normalizing cloud whiteness by solar band irradiance (`E_sun`) yielded a **`7.58%`** 2022 Cloud Grade C masked fraction (`100%` of saturated cumulus interiors covered while sparing invariant bright PICF roofs).
+  - Viewing geometry (`2021` vs. `2022`, referred to throughout the paper as the **`14.2° vs. 24.5° off-nadir`** pair): spacecraft `off_nadir = 14.21°` / ground `incidence = 15.44°` (`sat_az = 193.54°`) in 2021 vs. `off_nadir = 24.53°` / ground `incidence = 26.74°` (`sat_az = 261.63°`) in 2022. Using the ground incidence angle in `Δd = h · tan(θ_inc)` (and accounting for both tilt and satellite azimuth rotation between passes), a `20 m` tree top undergoes a theoretical **2D vector shift of `9.51 m` (`+8.68 m` East, `-3.90 m` North, azimuth `114.2°` ESE)** in addition to the `+4.55 m` scalar radial difference (`5.52 m -> 10.08 m`).
 
 ## 6. PICF-matched cutouts
 
@@ -223,8 +224,8 @@ Selection criteria for each roof polygon:
 |-----------|-----|
 | Flat roof, concrete or asphalt / bitumen | looks the same from 14.2° and 24.5°; no tilt or self-shadow |
 | Large: at least ~20 × 20 m | many clean pixels (≥ ~1,000 at 0.60 m) |
-| Low building, ideally ≤ ~10 m (1–3 storeys) | roofs are shifted by Δd = h · tan(θ) between the scenes (ground-only co-registration); a 10 m roof moves ~2 m more at 24.5° than at 14.2°, a 30 m roof ~6 m |
-| Polygon drawn ≥ 3 m inside the roof edges | the polygon stays on the roof in both scenes despite that shift |
+| Low building, ideally ≤ ~10 m (1–3 storeys) | roofs are shifted by Δd = h · tan(θ_inc) between the scenes (ground-only co-registration); between 14.2° and 24.5° off-nadir (15.4° vs. 26.7° ground incidence), a 10 m roof shifts ~2.3 m radially (~4.8 m in 2D with azimuth rotation), a 30 m roof ~6.8 m radially (~14.3 m in 2D) |
+| Polygon drawn ≥ 3–5 m inside the roof edges | the polygon stays on the roof in both scenes despite that shift (≥ 3 m on single-storey roofs, ≥ 5 m on ~10 m roofs) |
 | Uniform surface: no solar panels, rooftop gardens, HVAC clusters, parked cars, construction | nothing that could change between 2021 and 2022 |
 | Not cloud / cloud shadow in either scene (check the 2022 cloud mask) | haze must not bias the reference |
 | Not shaded by taller buildings or trees in either scene | shadows differ between the dates |

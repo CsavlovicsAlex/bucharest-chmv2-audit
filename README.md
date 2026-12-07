@@ -25,7 +25,7 @@ In cities, off-nadir viewing angles make tall trees lean over streets, low sun a
 
 ## Key methods
 
-- **Parallax:** a tree of height *h* seen at off-nadir angle θ is displaced by **Δd = h · tan(θ)** (20 m tree: 5.1 m at 14.2°, 9.1 m at 24.5°).
+- **Parallax:** a tree of height *h* viewed at ground incidence angle θ_inc (larger than the spacecraft off-nadir angle due to Earth curvature) is displaced by **Δd = h · tan(θ_inc)** (20 m tree: 5.5 m at 14.2° off-nadir / 15.4° incidence, 10.1 m at 24.5° off-nadir / 26.7° incidence; 9.5 m 2D differential shift including azimuth rotation).
 - **Stratified negative controls:** NDVI vegetation mask + 15 m buffer split built-up areas into **Zone 1** (pure built-up, any predicted height is a hallucination) and **Zone 2** (canopy spillover: parallax + decoder edge bleeding).
 - **Shift vs. height:** crowns are scored at object level (ΔH_p95, ΔH_max, MAE, RMSE, Bland–Altman), with 2D cross-correlation to measure horizontal crown shift (Δx, Δy) separately from vertical instability (ΔĤ).
 - **Pre-processing:** cloud / cloud-shadow masking, sub-pixel co-registration on flat road intersections only, PICF (pseudo-invariant roof) radiometric matching, bicubic resampling to 0.60 m.
@@ -59,7 +59,7 @@ bucharest-chmv2-audit/
 
 | Step | Script | Owner |
 |------|--------|-------|
-| 01 | `01_parse_metadata_and_overlap.py` – read off-nadir angle, azimuths, sun elevation; build overlap AOIs | Role 1 |
+| 01 | `01_parse_metadata_and_overlap.py` – read off-nadir & ground incidence angles, azimuths, sun elevation; build overlap AOIs | Role 1 |
 | 02 | `02_cloud_mask_and_coregister.py` – cloud/shadow mask, ground-only co-registration | Role 1 |
 | 03 | `03_resample_and_export_cutouts.py` – native and 0.60 m cutouts | Role 1 |
 | 04 | `04_picf_radiometric_match.py` – PICF histogram/moment matching | Role 2 |
