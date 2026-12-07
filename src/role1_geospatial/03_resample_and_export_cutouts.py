@@ -599,6 +599,124 @@ def _estimate_park_ground_shift_vs_reference(ref_0p60_path: Path, tgt_0p60_array
     return -dE, -dN  # src_transform translation correction
 
 
+def _plot_registration_residuals(points: list[dict], out_png: Path, title: str) -> Path | None:
+    """Residual dE / dN versus easting and northing (2 x 2 panels) to reveal spatial trends."""
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        return None
+    if not points:
+        return None
+    e_km = np.array([p["easting_m"] for p in points]) / 1000.0
+    n_km = np.array([p["northing_m"] for p in points]) / 1000.0
+    de = np.array([p["dE_residual_m"] for p in points])
+    dn = np.array([p["dN_residual_m"] for p in points])
+    fig, axes = plt.subplots(2, 2, figsize=(10, 7), dpi=130, sharey="row")
+    for row, (vals, lab) in enumerate(((de, "dE residual (m)"), (dn, "dN residual (m)"))):
+        for col, (coord, clab) in enumerate(((e_km, "Easting (km, EPSG:32635)"), (n_km, "Northing (km)"))):
+            ax = axes[row, col]
+            ax.scatter(coord, vals, s=14, alpha=0.75)
+            ax.axhline(0.0, color="k", lw=0.8)
+            if coord.size >= 3 and np.ptp(coord) > 0:
+                k, b = np.polyfit(coord, vals, 1)
+                xs = np.linspace(coord.min(), coord.max(), 10)
+                ax.plot(xs, k * xs + b, "r-", lw=1.2, label=f"slope {k:+.3f} m/km")
+                ax.legend(fontsize=8)
+            ax.set_xlabel(clab)
+            if col == 0:
+                ax.set_ylabel(lab)
+            ax.grid(alpha=0.3)
+    fig.suptitle(title, fontsize=10)
+    fig.tight_layout()
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_png)
+    plt.close(fig)
+    return out_png
+
+
+def run_east_registration_validation(
+    proc_dir: Path,
+    ref_path: Path,
+    tgt_path: Path,
+    cloudmask_path: Path,
+    coreg_path: Path,
+    sun_azimuth_deg: float = 215.0,
+    calibration: dict | None = None,
+    cfg: dict | None = None,
+) -> dict[str, Path]:
+    """Measure the remaining 2022-vs-2021 shift on exported cutouts at patches NOT used by the Script 02 fit."""
+    s02 = _load_sibling_script("role1_s02_helper", "02_cloud_mask_and_coregister.py")
+    cr_cfg = ((cfg or {}).get("role1") or {}).get("coregistration") or {}
+    fit_patch_px = int(cr_cfg.get("patch_size_px", 256))
+    exclude: list[tuple[float, float]] = []
+    c_doc: dict = {}
+    if coreg_path.exists():
+        c_doc = json.loads(coreg_path.read_text(encoding="utf-8"))
+        exclude = [(float(tp["easting_m"]), float(tp["northing_m"])) for tp in c_doc.get("tie_points", [])]
+        fit_gsd = float((c_doc.get("coregistration") or {}).get("native_gsd_m", 0.55))
+    else:
+        fit_gsd = 0.55
+
+    import rasterio
+
+    with rasterio.open(ref_path) as src:
+        val_gsd = float(src.transform.a)
+        min_dim = min(src.width, src.height)
+    # 256 px (~154 m at 0.60 m) patches on real AOIs; smaller patches only for tiny synthetic test rasters
+    val_patch_px = int(min(256, max(48, min_dim // 4)))
+    spacing_m = float(cr_cfg.get("validation_grid_spacing_m", 200.0))
+    if min_dim < 4 * 256:
+        spacing_m = val_patch_px * val_gsd
+
+    result = s02.validate_registration_on_cutouts(
+        ref_path,
+        tgt_path,
+        cloudmask_path=cloudmask_path if cloudmask_path.exists() else None,
+        exclude_centers_en=exclude,
+        exclude_half_size_m=0.5 * fit_patch_px * fit_gsd,
+        patch_px=val_patch_px,
+        grid_spacing_m=spacing_m,
+        calibration=calibration,
+        ndvi_veg_threshold=float(cr_cfg.get("ndvi_veg_threshold", 0.20)),
+        veg_buffer_m=float(cr_cfg.get("validation_veg_buffer_m", 6.0)),
+        min_valid_fraction=float(cr_cfg.get("validation_min_valid_fraction", 0.10)),
+        sun_azimuth_deg=sun_azimuth_deg,
+    )
+    summ = result["summary"]
+    val_json = proc_dir / "registration_validation_east.json"
+    val_json.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    png = _plot_registration_residuals(
+        result["points"],
+        proc_dir / "registration_residuals_east.png",
+        f"East 2022 vs 2021 residual shift on {summ.get('n_measured', 0)} independent flat-ground patches "
+        f"(robust RMSE {summ.get('rmse_robust_m')} m)",
+    )
+
+    # Store the hold-out accuracy summary next to the fit diagnostics
+    if c_doc:
+        c_doc["independent_check"] = {k: v for k, v in summ.items()}
+        c_doc["independent_check"]["details_path"] = val_json.name
+        coreg_path.write_text(json.dumps(c_doc, indent=2), encoding="utf-8")
+
+    LOG.info(
+        "independent registration check: %s patches, median residual (dE %+.3f, dN %+.3f) m, "
+        "robust RMSE %s m (%s px), %s outliers",
+        summ.get("n_measured"),
+        summ.get("median_dE_m", float("nan")),
+        summ.get("median_dN_m", float("nan")),
+        summ.get("rmse_robust_m"),
+        summ.get("rmse_robust_px"),
+        summ.get("n_outliers"),
+    )
+    out = {"registration_validation_east": val_json}
+    if png is not None:
+        out["registration_residuals_east"] = png
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Main Pipeline
 # ---------------------------------------------------------------------------
@@ -651,13 +769,31 @@ def run(args: argparse.Namespace, cfg: dict) -> dict[str, Path]:
             coreg_path = proc_dir / "coregistration_east.json"
             raw_cm_path = proc_dir / "kompsat_east_20220719_raw_cloudmask.tif"
             trans_e, trans_n = 0.0, 0.0
+            cm_frame = ""
             if coreg_path.exists():
                 c_doc = json.loads(coreg_path.read_text(encoding="utf-8"))
                 corr = (c_doc.get("coregistration") or {}).get("src_transform_correction_m") or {}
                 trans_e = float(corr.get("translate_E_m", 0.0))
                 trans_n = float(corr.get("translate_N_m", 0.0))
+                cm_frame = str(
+                    c_doc.get("raw_cloudmask_coordinate_frame")
+                    or (c_doc.get("cloud_mask_stats") or {}).get("coordinate_frame")
+                    or ""
+                )
             else:
                 LOG.warning("%s not found — exporting East 2022 with zero shift (run Script 02 first!)", coreg_path.name)
+
+            if raw_cm_path.exists() and not cm_frame:
+                import rasterio
+
+                with rasterio.open(raw_cm_path) as cm_src:
+                    cm_frame = str(cm_src.tags().get("coordinate_frame", "raw_target_2022"))
+            if not cm_frame:
+                cm_frame = "raw_target_2022"
+
+            # If Script 02 already built the mask on the aligned 2021 reference grid, do NOT shift it a second time!
+            cm_trans_e = 0.0 if cm_frame == "aligned_to_reference_2021" else trans_e
+            cm_trans_n = 0.0 if cm_frame == "aligned_to_reference_2021" else trans_n
 
             for gsd, resamp in ((0.55, "cubic"), (target_gsd, "cubic")):
                 grid_tf, gw, gh = _snapped_grid(e_bounds, gsd)
@@ -682,6 +818,7 @@ def run(args: argparse.Namespace, cfg: dict) -> dict[str, Path]:
                                 "sensor": "kompsat",
                                 "date": sc_info["date"],
                                 "off_nadir_deg": sc_info["off_nadir_deg"],
+                                "incidence_deg": sc_info.get("incidence_deg", ""),
                                 "native_gsd_m": 0.55,
                                 "output_gsd_m": gsd,
                                 "resampling": resamp,
@@ -703,12 +840,42 @@ def run(args: argparse.Namespace, cfg: dict) -> dict[str, Path]:
                             dst_transform=grid_tf,
                             dst_width=gw,
                             dst_height=gh,
-                            translate_e_m=trans_e,
-                            translate_n_m=trans_n,
-                            tags={"scene_id": "kompsat_east_20220719", "output_gsd_m": gsd},
+                            translate_e_m=cm_trans_e,
+                            translate_n_m=cm_trans_n,
+                            tags={
+                                "scene_id": "kompsat_east_20220719",
+                                "output_gsd_m": gsd,
+                                "coordinate_frame": "aligned_to_reference_2021",
+                                "source_cloudmask_frame": cm_frame,
+                            },
                         )
                         written[cm_out.stem] = cm_out
-                        LOG.info("wrote East cloudmask -> %s", cm_out.name)
+                        LOG.info("wrote East cloudmask -> %s (source_frame=%s)", cm_out.name, cm_frame)
+
+            # Independent registration accuracy check on the exported 0p60m pair (patches not used in the fit)
+            val_json = proc_dir / "registration_validation_east.json"
+            ref_v = proc_dir / cutout_filename("kompsat_east_20210729", target_gsd)
+            tgt_v = proc_dir / cutout_filename("kompsat_east_20220719", target_gsd)
+            cm_v = proc_dir / cutout_filename("kompsat_east_20220719", target_gsd, step="cloudmask")
+            east_new = any(k.startswith("kompsat_east_") for k in written)
+            if (
+                not args.no_validate
+                and ref_v.exists()
+                and tgt_v.exists()
+                and (args.overwrite or east_new or not val_json.exists())
+            ):
+                written.update(
+                    run_east_registration_validation(
+                        proc_dir,
+                        ref_v,
+                        tgt_v,
+                        cm_v,
+                        coreg_path,
+                        sun_azimuth_deg=float(s22.get("sun_azimuth_deg") or 215.0),
+                        calibration=s22.get("radiance_calibration") or None,
+                        cfg=cfg,
+                    )
+                )
         elif args.area == "east":
             raise FileNotFoundError("East pair scenes or east_overlap_aoi.geojson missing.")
 
@@ -1012,6 +1179,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--area", choices=("all", "east", "groz", "carol"), default="all", help="Which study area cutouts to export")
     p.add_argument("--strip-rows", type=int, default=2048, help="Row strip height for low-RAM KOMPSAT warping")
     p.add_argument("--no-park-coregister", action="store_true", help="Skip ground alignment of Grozavesti KOMPSAT/SPOT7 to Pleiades")
+    p.add_argument("--no-validate", action="store_true", help="Skip the independent East registration accuracy check")
     p.add_argument("--overwrite", action="store_true", help="Overwrite existing GeoTIFF cutouts")
     return p
 

@@ -10,21 +10,26 @@ paved plazas, excluding clouds, shadows, and vegetation buffered by 15 m).
 
 Memory & Single-Interpolation Design
 ------------------------------------
-1. Cloud & shadow detection runs over `east_overlap_aoi.geojson` at KOMPSAT-3A's
-   native multispectral scale (default 2.20 m, < 200 MB RAM) using calibrated
-   TOA radiance (L = Gain * DN + Offset from _Aux.xml) and temporal brightness
-   change against the cloud-free 2021 pass so permanent bright flat roofs
-   (needed as PICFs and Zone 1 negative controls) are never misflagged as clouds.
-2. Sub-pixel ground co-registration reads full-resolution (0.55 m) 256 x 256 px
-   windows strictly at flat, unmasked, low-NDVI ground patches (preferring OSM
-   road intersections when available, plus uniform flat-ground grid candidates),
-   estimates sub-pixel shifts via Guizar-Sicairos matrix-DFT upsampled phase
-   correlation (upsample_factor=20 -> ~2.75 cm), and fits a robust RANSAC
-   ground-plane translation (dE_m, dN_m).
-3. Instead of resampling the 2022 raster twice, the solved metric ground shift
-   and cloud mask are written to `data/processed/coregistration_east.json` and
-   `data/processed/kompsat_east_20220719_raw_cloudmask.tif`, which Script 03
-   composes into a single-pass warp onto both `0p55m` and `0p60m` grids.
+1. Stage 1 coarse ground registration (2.20 m) runs FIRST using a spectral-only
+   preliminary cloud exclusion (or unmasked robust RANSAC) to remove the bulk
+   ~24 m KARI L1G geolocation offset before any temporal 2022-vs-2021 brightness
+   comparison is performed. Stage 2 full-resolution (0.55 m) 256 x 256 px phase
+   correlation on flat, low-NDVI ground windows (Guizar-Sicairos matrix-DFT,
+   upsample_factor=20 -> ~2.75 cm) then refines the exact ground translation
+   (dE_m, dN_m).
+2. With the solved ground shift applied, the 2022 coarse stack is warped onto
+   the 2021 reference grid (2.20 m, < 200 MB RAM) and Cloud Grade C cloud +
+   solar-projected shadow detection runs on the ALIGNED pair using calibrated
+   TOA radiance (L = Gain * DN + Offset from _Aux.xml). Because the ~24 m L1G
+   offset is already removed, permanent bright flat roofs (PICFs for Script 04
+   and Zone 1 controls for Role 3) line up with their 2021 counterparts and are
+   protected from false cloud/shadow flagging.
+3. The solved metric ground shift is written to `data/processed/coregistration_east.json`
+   and the aligned coarse mask is written in the `aligned_to_reference_2021`
+   coordinate frame to `data/processed/kompsat_east_20220719_raw_cloudmask.tif`
+   (explicitly tagged in both GeoTIFF tags and JSON), so Script 03 warps the
+   2022 image with `(translate_E_m, translate_N_m)` once and resamples the
+   already-aligned cloud mask onto `0p55m` and `0p60m` without double-shifting.
 
 Usage
 -----
@@ -270,7 +275,13 @@ def detect_cloud_and_shadow_mask(
     vis_t = (r_t + g_t + b_t) / 3.0
     c_max = np.maximum(np.maximum(r_t, g_t), b_t)
     c_min = np.minimum(np.minimum(r_t, g_t), b_t)
-    whiteness = 1.0 - (c_max - c_min) / np.maximum(c_max, 1.0)
+    whiteness_rad = 1.0 - (c_max - c_min) / np.maximum(c_max, 1.0)
+    # Normalize by KOMPSAT-3A solar band irradiance E_sun (Red ~1.55, Green ~1.84, Blue ~1.95 kW m^-2 um^-1)
+    # so 14-bit saturated cumulus cores (DN=16383 -> Blue_rad=571 vs Red_rad=362) are never left with unmasked holes
+    r_esun, g_esun, b_esun = r_t / 1.55, g_t / 1.84, b_t / 1.95
+    e_max = np.maximum(np.maximum(r_esun, g_esun), b_esun)
+    e_min = np.minimum(np.minimum(r_esun, g_esun), b_esun)
+    whiteness = np.maximum(whiteness_rad, 1.0 - (e_max - e_min) / np.maximum(e_max, 1.0))
     ndvi_t = compute_radiance_ndvi(r_t, n_t, valid=valid_tgt)
 
     smooth_px = max(1, int(round(4.5 / gsd_m)))
@@ -290,7 +301,7 @@ def detect_cloud_and_shadow_mask(
         valid_tgt
         & (vis_t_sm >= bright_thresh)
         & (b_t_sm >= blue_thresh)
-        & (whiteness >= 0.68)
+        & ((whiteness >= 0.68) | (c_min >= 220.0))
         & (ndvi_t < 0.25)
     )
 
@@ -542,22 +553,15 @@ class TiePointShift:
     valid_fraction: float
 
 
-def fit_robust_ground_shift(
-    tie_points: Sequence[TiePointShift],
-    inlier_threshold_m: float = 1.80,
-    min_snr: float = 8.0,
-) -> dict[str, object]:
-    """Fit a RANSAC / trimmed-median ground translation `(dE_m, dN_m)` across candidate patches."""
-    usable = [tp for tp in tie_points if tp.snr >= min_snr and math.isfinite(tp.dE_tgt_minus_ref_m)]
-    if not usable:
-        raise ValueError(
-            f"0 of {len(tie_points)} ground patches met SNR >= {min_snr}; cannot co-register scenes"
-        )
+def _consensus_translation(
+    pts: np.ndarray,
+    weights: np.ndarray,
+    inlier_threshold_m: float,
+) -> tuple[float, float, np.ndarray]:
+    """Deterministic 1-point consensus (exhaustive 2D RANSAC) + one weighted-mean refinement.
 
-    pts = np.array([[tp.dE_tgt_minus_ref_m, tp.dN_tgt_minus_ref_m] for tp in usable], dtype=np.float64)
-    weights = np.array([tp.snr for tp in usable], dtype=np.float64)
-
-    # Exhaustive 1-point consensus center (exact deterministic RANSAC in 2D!)
+    Returns `(dE, dN, inlier_mask)` for an `(n, 2)` array of measured `(dE, dN)` shifts.
+    """
     dists_matrix = np.linalg.norm(pts[:, None, :] - pts[None, :, :], axis=-1)
     inliers_matrix = dists_matrix <= float(inlier_threshold_m)
     scores = inliers_matrix @ weights
@@ -571,7 +575,7 @@ def fit_robust_ground_shift(
         inlier_mask = d_med <= float(inlier_threshold_m)
         if not np.any(inlier_mask):
             best_one = int(np.argmax(weights))
-            inlier_mask = np.zeros(len(usable), dtype=bool)
+            inlier_mask = np.zeros(len(pts), dtype=bool)
             inlier_mask[best_one] = True
 
     inlier_pts = pts[inlier_mask]
@@ -588,15 +592,110 @@ def fit_robust_ground_shift(
         inlier_w = weights[inlier_mask]
         dE_fit = float(np.average(inlier_pts[:, 0], weights=inlier_w))
         dN_fit = float(np.average(inlier_pts[:, 1], weights=inlier_w))
+    return dE_fit, dN_fit, inlier_mask
 
-    pre_rmse_m = float(np.sqrt(np.mean(np.sum(inlier_pts ** 2, axis=1))))
+
+def affine_trend_check(
+    eastings_m: np.ndarray,
+    northings_m: np.ndarray,
+    shifts_m: np.ndarray,
+    weights: np.ndarray | None = None,
+) -> dict[str, object] | None:
+    """Fit `shift = a + b*(E - E0) + c*(N - N0)` per axis and compare with a pure translation.
+
+    A pure translation is adequate when the slopes are tiny (cm per km) and the affine model
+    barely reduces the residual scatter. Large slopes or a large reduction mean the L1G
+    misregistration varies across the AOI (rotation / scale / terrain-dependent error).
+    """
+    n = len(shifts_m)
+    if n < 6:
+        return None
+    w = np.ones(n) if weights is None else np.asarray(weights, dtype=np.float64)
+    e0, n0 = float(np.mean(eastings_m)), float(np.mean(northings_m))
+    x_km = (np.asarray(eastings_m) - e0) / 1000.0
+    y_km = (np.asarray(northings_m) - n0) / 1000.0
+    design = np.column_stack([np.ones(n), x_km, y_km])
+    sw = np.sqrt(w)[:, None]
+    coefs = []
+    affine_res = np.zeros_like(shifts_m)
+    for axis in range(2):
+        c, *_ = np.linalg.lstsq(design * sw, shifts_m[:, axis] * sw[:, 0], rcond=None)
+        coefs.append(c)
+        affine_res[:, axis] = shifts_m[:, axis] - design @ c
+    trans_res = shifts_m - np.average(shifts_m, axis=0, weights=w)
+    rms_trans = float(np.sqrt(np.mean(np.sum(trans_res ** 2, axis=1))))
+    rms_aff = float(np.sqrt(np.mean(np.sum(affine_res ** 2, axis=1))))
+    extent_km = float(max(np.ptp(x_km), np.ptp(y_km)))
+    max_slope = float(max(abs(coefs[0][1]), abs(coefs[0][2]), abs(coefs[1][1]), abs(coefs[1][2])))
+    return {
+        "n_points": int(n),
+        "dE_slope_m_per_km": {"vs_easting": round(float(coefs[0][1]), 4), "vs_northing": round(float(coefs[0][2]), 4)},
+        "dN_slope_m_per_km": {"vs_easting": round(float(coefs[1][1]), 4), "vs_northing": round(float(coefs[1][2]), 4)},
+        "scatter_translation_m": round(rms_trans, 4),
+        "scatter_affine_m": round(rms_aff, 4),
+        "point_extent_km": round(extent_km, 3),
+        "max_shift_variation_across_extent_m": round(max_slope * extent_km, 4),
+    }
+
+
+def fit_robust_ground_shift(
+    tie_points: Sequence[TiePointShift],
+    inlier_threshold_m: float = 1.80,
+    min_snr: float = 8.0,
+) -> dict[str, object]:
+    """Fit a RANSAC / trimmed-median ground translation `(dE_m, dN_m)` across candidate patches.
+
+    Reported diagnostics (none of these is an independent accuracy measure on its own):
+    * `initial_offset_m`   — RMS magnitude of the measured inlier shifts = size of the raw L1G misregistration.
+    * `inlier_scatter_m`   — RMS of inliers around their own weighted mean (precision / internal agreement;
+                             small by construction because inliers are selected within `inlier_threshold_m`).
+    * `holdout_*`          — leave-one-out: each usable tie point is predicted by a consensus fit on all the
+                             OTHER tie points; `holdout_rmse_m` is the RMS of those predictions for points
+                             accepted by their own hold-out fit, `holdout_median_abs_m` covers all usable points.
+    * `affine_trend`       — whether residuals vary with easting / northing (pure translation adequacy).
+    The real registration accuracy is measured independently on the exported cutouts by Script 03
+    (`registration_validation_east.json`).
+    """
+    usable = [tp for tp in tie_points if tp.snr >= min_snr and math.isfinite(tp.dE_tgt_minus_ref_m)]
+    if not usable:
+        raise ValueError(
+            f"0 of {len(tie_points)} ground patches met SNR >= {min_snr}; cannot co-register scenes"
+        )
+
+    pts = np.array([[tp.dE_tgt_minus_ref_m, tp.dN_tgt_minus_ref_m] for tp in usable], dtype=np.float64)
+    weights = np.array([tp.snr for tp in usable], dtype=np.float64)
+    eastings = np.array([tp.easting_m for tp in usable], dtype=np.float64)
+    northings = np.array([tp.northing_m for tp in usable], dtype=np.float64)
+
+    dE_fit, dN_fit, inlier_mask = _consensus_translation(pts, weights, inlier_threshold_m)
+    inlier_pts = pts[inlier_mask]
+
+    initial_offset_m = float(np.sqrt(np.mean(np.sum(inlier_pts ** 2, axis=1))))
     post_residuals = inlier_pts - np.array([dE_fit, dN_fit])
-    post_rmse_m = float(np.sqrt(np.mean(np.sum(post_residuals ** 2, axis=1))))
+    inlier_scatter_m = float(np.sqrt(np.mean(np.sum(post_residuals ** 2, axis=1))))
 
+    # Leave-one-out hold-out residuals (each point predicted WITHOUT itself)
+    holdout_res: list[float] = []
+    holdout_accepted: list[float] = []
+    if len(usable) >= 4:
+        for i in range(len(usable)):
+            keep = np.ones(len(usable), dtype=bool)
+            keep[i] = False
+            dE_i, dN_i, _ = _consensus_translation(pts[keep], weights[keep], inlier_threshold_m)
+            r = float(math.hypot(pts[i, 0] - dE_i, pts[i, 1] - dN_i))
+            holdout_res.append(r)
+            if r <= float(inlier_threshold_m):
+                holdout_accepted.append(r)
+
+    affine = affine_trend_check(
+        eastings[inlier_mask], northings[inlier_mask], inlier_pts, weights[inlier_mask]
+    )
+
+    n_inl = int(np.count_nonzero(inlier_mask))
     return {
         "n_candidates_total": len(tie_points),
         "n_usable_snr": len(usable),
-        "n_inliers": int(np.count_nonzero(inlier_mask)),
+        "n_inliers": n_inl,
         "shift_tgt_minus_ref_m": {
             "dE_m": round(dE_fit, 4),
             "dN_m": round(dN_fit, 4),
@@ -607,9 +706,17 @@ def fit_robust_ground_shift(
             "translate_E_m": round(-dE_fit, 4),
             "translate_N_m": round(-dN_fit, 4),
         },
-        "ground_rmse_before_m": round(pre_rmse_m, 4),
-        "ground_rmse_after_m": round(post_rmse_m, 4),
+        "initial_offset_m": round(initial_offset_m, 4),
+        "inlier_scatter_m": round(inlier_scatter_m, 4),
+        "holdout_rmse_m": (
+            round(float(np.sqrt(np.mean(np.square(holdout_accepted)))), 4) if holdout_accepted else None
+        ),
+        "holdout_median_abs_m": round(float(np.median(holdout_res)), 4) if holdout_res else None,
+        "holdout_n_accepted": len(holdout_accepted),
+        "holdout_n_tested": len(holdout_res),
+        "affine_trend": affine,
         "inlier_threshold_m": float(inlier_threshold_m),
+        "model": "uniform_translation",
     }
 
 
@@ -702,6 +809,227 @@ def coregister_arrays(
         "dc_px": round(fit["shift_tgt_minus_ref_m"]["dE_m"] / gsd_m, 4),
     }
     return fit, ties
+
+
+def summarize_residual_shifts(
+    residuals_m: np.ndarray,
+    eastings_m: np.ndarray,
+    northings_m: np.ndarray,
+    gsd_m: float,
+    outlier_floor_m: float = 1.0,
+) -> dict[str, object]:
+    """Summarize remaining `(dE, dN)` shifts measured on already co-registered imagery.
+
+    Points farther than `max(outlier_floor_m, 3 * 1.4826 * MAD)` from the median are reported as
+    outliers (e.g. residual building parallax, construction, or a mis-correlated patch) and excluded
+    from `rmse_robust_m`; `rmse_all_m` keeps every measured patch.
+    """
+    res = np.asarray(residuals_m, dtype=np.float64).reshape(-1, 2)
+    n = len(res)
+    if n == 0:
+        return {"n_measured": 0}
+    mag = np.hypot(res[:, 0], res[:, 1])
+    med = np.median(res, axis=0)
+    dist_med = np.hypot(res[:, 0] - med[0], res[:, 1] - med[1])
+    mad = float(np.median(np.abs(dist_med - np.median(dist_med))))
+    cut = max(float(outlier_floor_m), 3.0 * 1.4826 * mad + float(np.median(dist_med)))
+    keep = dist_med <= cut
+    mag_k = mag[keep]
+    out = {
+        "n_measured": int(n),
+        "n_outliers": int(n - np.count_nonzero(keep)),
+        "outlier_cut_m": round(cut, 4),
+        "median_dE_m": round(float(med[0]), 4),
+        "median_dN_m": round(float(med[1]), 4),
+        "median_magnitude_m": round(float(np.median(mag)), 4),
+        "rmse_all_m": round(float(np.sqrt(np.mean(mag ** 2))), 4),
+        "rmse_robust_m": round(float(np.sqrt(np.mean(mag_k ** 2))), 4) if mag_k.size else None,
+        "p90_magnitude_m": round(float(np.percentile(mag, 90.0)), 4),
+        "rmse_robust_px": round(float(np.sqrt(np.mean(mag_k ** 2))) / float(gsd_m), 4) if mag_k.size else None,
+        "gsd_m": float(gsd_m),
+    }
+    out["affine_trend"] = affine_trend_check(
+        np.asarray(eastings_m)[keep], np.asarray(northings_m)[keep], res[keep]
+    )
+    return out
+
+
+def validate_registration_on_cutouts(
+    ref_path: Path,
+    tgt_path: Path,
+    cloudmask_path: Path | None = None,
+    exclude_centers_en: Sequence[tuple[float, float]] = (),
+    exclude_half_size_m: float = 70.4,
+    patch_px: int = 256,
+    grid_spacing_m: float = 200.0,
+    max_patches: int = 240,
+    calibration: dict[str, dict[str, float]] | None = None,
+    ndvi_veg_threshold: float = 0.20,
+    veg_buffer_m: float = 6.0,
+    sun_azimuth_deg: float = 215.0,
+    min_valid_fraction: float = 0.10,
+    min_snr: float = 8.0,
+    max_shift_px: float = 10.0,
+    upsample_factor: int = 20,
+) -> dict[str, object]:
+    """Independent registration accuracy check on the exported (already co-registered) cutouts.
+
+    Flat-ground patches on a dense regular grid across the whole AOI are re-correlated between
+    `ref_path` and `tgt_path` (identical grids). Patches overlapping any tie-point window used in
+    the Script 02 fit (`exclude_centers_en` with half-size `exclude_half_size_m`) are skipped, so the
+    residual shift is measured strictly on ground the fit never saw. A fast coarse overview pre-screen
+    skips nodata corners and pure agricultural/forest cells before reading full-resolution windows.
+    """
+    import rasterio
+    from rasterio.windows import Window
+
+    excl = np.asarray(list(exclude_centers_en), dtype=np.float64).reshape(-1, 2)
+    points: list[dict[str, float]] = []
+    n_candidates = n_skipped_overlap = n_skipped_mask = n_low_snr = 0
+
+    with rasterio.open(ref_path) as sr, rasterio.open(tgt_path) as st:
+        if (sr.transform, sr.width, sr.height) != (st.transform, st.width, st.height):
+            raise ValueError("reference and target cutouts must share an identical grid")
+        gsd = float(sr.transform.a)
+        half_val_m = 0.5 * patch_px * gsd
+        step_px = max(patch_px // 2, int(round(grid_spacing_m / gsd)))
+        scm = rasterio.open(cloudmask_path) if cloudmask_path and Path(cloudmask_path).exists() else None
+        try:
+            # Fast overview pre-screen on large rasters (> 2048 px) using the exact same two-date
+            # `build_ground_mask(..., suppress_buildings=True)` so crop-rotation fields and bright roof
+            # complexes are filtered out before ranking flat road/intersection windows!
+            decim = 8 if min(sr.height, sr.width) >= 2048 else 1
+            ov_valid = None
+            ov_ground = None
+            ov_grad = None
+            if decim > 1:
+                oh, ow = max(1, sr.height // decim), max(1, sr.width // decim)
+                ov_ref = sr.read([1, 2, 3, 4], out_shape=(4, oh, ow))
+                ov_tgt = st.read([1, 2, 3, 4], out_shape=(4, oh, ow))
+                ov_cm = scm.read(1, out_shape=(oh, ow)) if scm is not None else None
+                ov_valid = np.all(ov_ref > 0, axis=0) & np.all(ov_tgt > 0, axis=0)
+                ov_ground = build_ground_mask(
+                    ov_ref,
+                    ov_tgt,
+                    gsd_m=gsd * decim,
+                    cloud_mask=ov_cm,
+                    calibration=calibration,
+                    ndvi_veg_threshold=ndvi_veg_threshold,
+                    veg_buffer_m=veg_buffer_m,
+                    suppress_buildings=True,
+                    sun_azimuth_deg=sun_azimuth_deg,
+                )
+                ov_lum = 0.5 * ov_ref[0].astype(np.float32) + 0.5 * ov_ref[1].astype(np.float32)
+                p_ov = np.pad(ov_lum, 1, mode="edge")
+                ov_grad = np.hypot(0.5 * (p_ov[1:-1, 2:] - p_ov[1:-1, :-2]), 0.5 * (p_ov[2:, 1:-1] - p_ov[:-2, 1:-1]))
+                ov_grad[~ov_ground] = 0.0
+
+            shortlist: list[tuple[float, int, int, float, float]] = []
+            for r0 in range(0, sr.height - patch_px + 1, step_px):
+                for c0 in range(0, sr.width - patch_px + 1, step_px):
+                    n_candidates += 1
+                    e_c, n_c = sr.xy(r0 + patch_px // 2, c0 + patch_px // 2)
+                    if excl.size:
+                        cheb = np.maximum(np.abs(excl[:, 0] - e_c), np.abs(excl[:, 1] - n_c))
+                        if np.any(cheb < (exclude_half_size_m + half_val_m)):
+                            n_skipped_overlap += 1
+                            continue
+                    if decim > 1 and ov_valid is not None and ov_ground is not None and ov_grad is not None:
+                        or0, or1 = r0 // decim, max(r0 // decim + 1, (r0 + patch_px) // decim)
+                        oc0, oc1 = c0 // decim, max(c0 // decim + 1, (c0 + patch_px) // decim)
+                        if float(np.mean(ov_valid[or0:or1, oc0:oc1])) < 0.90:
+                            n_skipped_mask += 1
+                            continue
+                        if float(np.mean(ov_ground[or0:or1, oc0:oc1])) < 0.75 * min_valid_fraction:
+                            n_skipped_mask += 1
+                            continue
+                        score = float(np.mean(ov_grad[or0:or1, oc0:oc1]))
+                    else:
+                        score = 1.0
+                    shortlist.append((score, r0, c0, float(e_c), float(n_c)))
+
+            # Spatially stratified selection across 4x4 AOI tiles so validation covers the entire AOI
+            if len(shortlist) > max_patches and decim > 1:
+                shortlist.sort(key=lambda x: -x[0])
+                buckets: dict[tuple[int, int], list[tuple[float, int, int, float, float]]] = {}
+                for item in shortlist:
+                    br = min(3, int(4 * item[1] / max(sr.height, 1)))
+                    bc = min(3, int(4 * item[2] / max(sr.width, 1)))
+                    buckets.setdefault((br, bc), []).append(item)
+                per_bucket = max(1, max_patches // max(len(buckets), 1))
+                picked: list[tuple[float, int, int, float, float]] = []
+                overflow: list[tuple[float, int, int, float, float]] = []
+                for b_items in buckets.values():
+                    picked.extend(b_items[:per_bucket])
+                    overflow.extend(b_items[per_bucket:])
+                overflow.sort(key=lambda x: -x[0])
+                picked.extend(overflow[: max(0, max_patches - len(picked))])
+                shortlist = picked
+
+            for _, r0, c0, e_c, n_c in shortlist:
+                win = Window(c0, r0, patch_px, patch_px)
+                ref_win = sr.read([1, 2, 3, 4], window=win)
+                if float(np.mean(np.all(ref_win > 0, axis=0))) < 0.9:
+                    n_skipped_mask += 1
+                    continue
+                tgt_win = st.read([1, 2, 3, 4], window=win)
+                cm_win = scm.read(1, window=win) if scm is not None else None
+                g = build_ground_mask(
+                    ref_win,
+                    tgt_win,
+                    gsd_m=gsd,
+                    cloud_mask=cm_win,
+                    calibration=calibration,
+                    ndvi_veg_threshold=ndvi_veg_threshold,
+                    veg_buffer_m=veg_buffer_m,
+                    suppress_buildings=True,
+                    sun_azimuth_deg=sun_azimuth_deg,
+                )
+                v_frac = float(np.mean(g))
+                if v_frac < min_valid_fraction:
+                    n_skipped_mask += 1
+                    continue
+                lum_r = 0.5 * ref_win[0].astype(np.float32) + 0.5 * ref_win[1].astype(np.float32)
+                lum_t = 0.5 * tgt_win[0].astype(np.float32) + 0.5 * tgt_win[1].astype(np.float32)
+                dr, dc, snr = subpixel_patch_shift_tgt_minus_ref(
+                    lum_r, lum_t, valid_ground_mask=g, upsample_factor=upsample_factor, max_shift_px=max_shift_px
+                )
+                if snr < min_snr:
+                    n_low_snr += 1
+                    continue
+                points.append(
+                    {
+                        "easting_m": e_c,
+                        "northing_m": n_c,
+                        "dE_residual_m": float(dc * gsd),
+                        "dN_residual_m": float(-dr * gsd),
+                        "snr": float(snr),
+                        "valid_fraction": v_frac,
+                    }
+                )
+        finally:
+            if scm is not None:
+                scm.close()
+
+    res = np.array([[p["dE_residual_m"], p["dN_residual_m"]] for p in points], dtype=np.float64).reshape(-1, 2)
+    es = np.array([p["easting_m"] for p in points], dtype=np.float64)
+    ns = np.array([p["northing_m"] for p in points], dtype=np.float64)
+    summary = summarize_residual_shifts(res, es, ns, gsd_m=gsd)
+    summary.update(
+        {
+            "method": "independent_holdout_patches_on_exported_cutouts",
+            "reference": Path(ref_path).name,
+            "target": Path(tgt_path).name,
+            "patch_px": int(patch_px),
+            "grid_spacing_m": float(grid_spacing_m),
+            "n_grid_candidates": n_candidates,
+            "n_skipped_overlap_with_fit": n_skipped_overlap,
+            "n_skipped_mask_or_nodata": n_skipped_mask,
+            "n_low_snr": n_low_snr,
+            "min_snr": float(min_snr),
+        }
+    )
+    return {"summary": summary, "points": points}
 
 
 # ---------------------------------------------------------------------------
@@ -873,37 +1201,25 @@ def run(args: argparse.Namespace, cfg: dict) -> dict[str, Path]:
     cm_cfg = role1_cfg.get("cloud_mask") or {}
     cr_cfg = role1_cfg.get("coregistration") or {}
 
-    # 1. Coarse (2.20 m) cloud & shadow detection over East Overlap AOI
+    import rasterio
+    from rasterio.enums import Resampling
+    from rasterio.transform import Affine, from_origin
+    from rasterio.warp import reproject
+
     coarse_gsd = float(args.cloud_gsd_m)
     c_transform, c_w, c_h = _snapped_grid(bounds, coarse_gsd)
-    LOG.info("reading East 2021 & 2022 on %.2f m grid (%dx%d px) for Cloud Grade C masking", coarse_gsd, c_w, c_h)
+    LOG.info("reading East 2021 & raw 2022 on %.2f m grid (%dx%d px) for Stage 1 coarse alignment", coarse_gsd, c_w, c_h)
 
     ref_coarse = _warp_kompsat_stack_to_grid(ref_info["band_files"], c_transform, c_w, c_h)
-    tgt_coarse = _warp_kompsat_stack_to_grid(tgt_info["band_files"], c_transform, c_w, c_h)
+    tgt_coarse_raw = _warp_kompsat_stack_to_grid(tgt_info["band_files"], c_transform, c_w, c_h)
 
     sun_el_22 = float(tgt_info.get("sun_elevation_deg") or 63.2)
     sun_az_22 = float(tgt_info.get("sun_azimuth_deg") or 220.0)
     cal_22 = tgt_info.get("radiance_calibration") or DEFAULT_KOMPSAT_RADIANCE
+    cm_buffer_m = float(cm_cfg.get("buffer_m", 20.0))
+    cm_min_area_m2 = float(cm_cfg.get("min_area_m2", 250.0))
+    cm_height_range = tuple(cm_cfg.get("cloud_height_range_m", [300.0, 4000.0]))
 
-    cloud_mask_coarse, cm_stats = detect_cloud_and_shadow_mask(
-        tgt_coarse,
-        gsd_m=coarse_gsd,
-        sun_elevation_deg=sun_el_22,
-        sun_azimuth_deg=sun_az_22,
-        ref_rgbn_dn=ref_coarse,
-        calibration=cal_22,
-        buffer_m=float(cm_cfg.get("buffer_m", 20.0)),
-        min_area_m2=float(cm_cfg.get("min_area_m2", 250.0)),
-        cloud_height_range_m=tuple(cm_cfg.get("cloud_height_range_m", [300.0, 4000.0])),
-    )
-    _write_cloudmask_tif(raw_mask_path, cloud_mask_coarse, c_transform, TARGET_CRS, cm_stats)
-    LOG.info(
-        "wrote Cloud Grade C mask -> %s (%.2f%% masked)",
-        raw_mask_path.name,
-        100.0 * cm_stats["masked_fraction"],
-    )
-
-    # 2. Full-resolution (0.55 m) windowed ground-only sub-pixel co-registration
     native_gsd = 0.55
     patch_px = int(cr_cfg.get("patch_size_px", 256))
     stride_px = int(cr_cfg.get("patch_stride_px", 512))
@@ -914,25 +1230,26 @@ def run(args: argparse.Namespace, cfg: dict) -> dict[str, Path]:
     max_shift_m = float(cr_cfg.get("max_shift_m", 30.0))
     ransac_m = float(cr_cfg.get("ransac_residual_m", 1.50))
 
-    # Candidate ground patch centers (E, N): combine OSM road intersections + coarse flat-ground grid
-    # 2. Two-stage Coarse-to-Fine Ground-Only Sub-Pixel Co-Registration
-    # Stage 2a (Coarse): estimate bulk L1G RPC offset on 2.20 m grid (clouds & vegetation masked,
-    # no narrow building holes yet so 15-25 m L1G offsets do not shift roads out of the mask!).
-    coarse_nonveg = build_ground_mask(
+    # ------------------------------------------------------------------
+    # 1. Stage 1 (Coarse 2.20 m): estimate bulk ~20-25 m L1G offset FIRST
+    #    without any unaligned 2022-vs-2021 temporal cloud mask; thick cloud
+    #    patches are naturally rejected by deterministic RANSAC across windows.
+    # ------------------------------------------------------------------
+    coarse_nonveg_raw = build_ground_mask(
         ref_coarse,
-        tgt_coarse,
+        tgt_coarse_raw,
         gsd_m=coarse_gsd,
-        cloud_mask=cloud_mask_coarse,
+        cloud_mask=None,
         calibration=cal_22,
         ndvi_veg_threshold=ndvi_thr,
         veg_buffer_m=10.0,
         suppress_buildings=False,
     )
     lum_c_ref = 0.5 * ref_coarse[0].astype(np.float32) + 0.5 * ref_coarse[1].astype(np.float32)
-    lum_c_tgt = 0.5 * tgt_coarse[0].astype(np.float32) + 0.5 * tgt_coarse[1].astype(np.float32)
+    lum_c_tgt_raw = 0.5 * tgt_coarse_raw[0].astype(np.float32) + 0.5 * tgt_coarse_raw[1].astype(np.float32)
     p_c = np.pad(lum_c_ref, 1, mode="edge")
-    grad_c = np.hypot(0.5 * (p_c[1:-1, 2:] - p_c[1:-1, :-2]), 0.5 * (p_c[2:, 1:-1] - p_c[:-2, 1:-1]))
-    grad_c[~coarse_nonveg] = 0.0
+    grad_c_raw = np.hypot(0.5 * (p_c[1:-1, 2:] - p_c[1:-1, :-2]), 0.5 * (p_c[2:, 1:-1] - p_c[:-2, 1:-1]))
+    grad_c_raw[~coarse_nonveg_raw] = 0.0
 
     c_win = min(256, c_h, c_w)
     c_half = c_win // 2
@@ -944,18 +1261,18 @@ def run(args: argparse.Namespace, cfg: dict) -> dict[str, Path]:
         scored_c = []
         for rc in rs_c:
             for cc in cs_c:
-                sub_m = coarse_nonveg[rc - c_half : rc - c_half + c_win, cc - c_half : cc - c_half + c_win]
+                sub_m = coarse_nonveg_raw[rc - c_half : rc - c_half + c_win, cc - c_half : cc - c_half + c_win]
                 if float(np.mean(sub_m)) >= 0.30:
-                    sc = float(np.mean(grad_c[rc - c_half : rc - c_half + c_win, cc - c_half : cc - c_half + c_win]))
+                    sc = float(np.mean(grad_c_raw[rc - c_half : rc - c_half + c_win, cc - c_half : cc - c_half + c_win]))
                     scored_c.append((sc, rc, cc))
         scored_c.sort(key=lambda x: -x[0])
         for _, rc, cc in scored_c[:60]:
             r0, r1 = rc - c_half, rc - c_half + c_win
             c0, c1 = cc - c_half, cc - c_half + c_win
-            sub_m = coarse_nonveg[r0:r1, c0:c1]
+            sub_m = coarse_nonveg_raw[r0:r1, c0:c1]
             dr_c, dc_c, snr_c = subpixel_patch_shift_tgt_minus_ref(
                 lum_c_ref[r0:r1, c0:c1],
-                lum_c_tgt[r0:r1, c0:c1],
+                lum_c_tgt_raw[r0:r1, c0:c1],
                 valid_ground_mask=sub_m,
                 upsample_factor=10,
                 max_shift_px=max(8.0, max_shift_m / coarse_gsd),
@@ -974,11 +1291,13 @@ def run(args: argparse.Namespace, cfg: dict) -> dict[str, Path]:
             )
 
     coarse_dE, coarse_dN = 0.0, 0.0
+    stage1_ok = False
     if coarse_ties:
         try:
             c_fit = fit_robust_ground_shift(coarse_ties, inlier_threshold_m=5.0, min_snr=6.5)
             coarse_dE = float(c_fit["shift_tgt_minus_ref_m"]["dE_m"])
             coarse_dN = float(c_fit["shift_tgt_minus_ref_m"]["dN_m"])
+            stage1_ok = True
             LOG.info(
                 "stage 1 coarse L1G offset: dE=%+.2f m, dN=%+.2f m (%d/%d inliers)",
                 coarse_dE,
@@ -989,8 +1308,41 @@ def run(args: argparse.Namespace, cfg: dict) -> dict[str, Path]:
         except ValueError:
             LOG.warning("stage 1 coarse registration had low SNR; proceeding with (0, 0) prior")
 
-    # Stage 2b (Fine): full-resolution (0.55 m) windows pre-shifted by (-coarse_dE, -coarse_dN)
-    # so flat streets & intersections overlap inside `build_ground_mask(..., suppress_buildings=True)`!
+    # Warp 2022 coarse stack onto the 2021 reference grid using Stage 1 coarse shift
+    # so clouds & shadows are already aligned in 2021 coordinates when screening Stage 2 windows!
+    tgt_coarse_stage1 = _warp_kompsat_stack_to_grid(
+        tgt_info["band_files"],
+        Affine.translation(coarse_dE, coarse_dN) @ c_transform,
+        c_w,
+        c_h,
+    )
+    cloud_mask_stage1, _ = detect_cloud_and_shadow_mask(
+        tgt_coarse_stage1,
+        gsd_m=coarse_gsd,
+        sun_elevation_deg=sun_el_22,
+        sun_azimuth_deg=sun_az_22,
+        ref_rgbn_dn=ref_coarse,
+        calibration=cal_22,
+        buffer_m=cm_buffer_m,
+        min_area_m2=cm_min_area_m2,
+        cloud_height_range_m=cm_height_range,
+    )
+    coarse_nonveg_aligned = build_ground_mask(
+        ref_coarse,
+        tgt_coarse_stage1,
+        gsd_m=coarse_gsd,
+        cloud_mask=cloud_mask_stage1,
+        calibration=cal_22,
+        ndvi_veg_threshold=ndvi_thr,
+        veg_buffer_m=10.0,
+        suppress_buildings=False,
+    )
+    grad_c = np.hypot(0.5 * (p_c[1:-1, 2:] - p_c[1:-1, :-2]), 0.5 * (p_c[2:, 1:-1] - p_c[:-2, 1:-1]))
+    grad_c[~coarse_nonveg_aligned] = 0.0
+
+    # ------------------------------------------------------------------
+    # 2. Stage 2 (Fine 0.55 m): sub-pixel ground-only phase correlation
+    # ------------------------------------------------------------------
     candidate_en: list[tuple[float, float]] = _query_road_intersections_utm35(
         aoi_poly, vec_dir, use_osm=not args.no_osm
     )
@@ -1001,7 +1353,7 @@ def run(args: argparse.Namespace, cfg: dict) -> dict[str, Path]:
     scored_grid: list[tuple[float, float, float]] = []
     for r_c in range(half_cp, c_h - half_cp + 1, coarse_stride_px):
         for c_c in range(half_cp, c_w - half_cp + 1, coarse_stride_px):
-            sub_g = coarse_nonveg[r_c - half_cp : r_c + half_cp, c_c - half_cp : c_c + half_cp]
+            sub_g = coarse_nonveg_aligned[r_c - half_cp : r_c + half_cp, c_c - half_cp : c_c + half_cp]
             if float(np.mean(sub_g)) >= max(0.25, 0.7 * min_vfrac):
                 tex_score = float(np.mean(grad_c[r_c - half_cp : r_c + half_cp, c_c - half_cp : c_c + half_cp]))
                 e_pt = c_transform.c + (c_c + 0.5) * coarse_gsd
@@ -1016,13 +1368,9 @@ def run(args: argparse.Namespace, cfg: dict) -> dict[str, Path]:
 
     LOG.info("stage 2 evaluating %d pre-aligned full-res (0.55 m) %dx%d ground windows", len(candidate_en), patch_px, patch_px)
     half_m = 0.5 * patch_px * native_gsd
-    fine_max_shift_px = max(8.0, 10.0 / native_gsd)  # +-10 m fine refinement search around coarse offset
+    fine_search_m = 10.0 if stage1_ok else max_shift_m
+    fine_max_shift_px = max(8.0, fine_search_m / native_gsd)
     ties: list[TiePointShift] = []
-
-    import rasterio
-    from rasterio.enums import Resampling
-    from rasterio.transform import Affine, from_origin
-    from rasterio.warp import reproject
 
     for e_c, n_c in candidate_en:
         w_left = math.floor((e_c - half_m) / native_gsd) * native_gsd
@@ -1036,9 +1384,9 @@ def run(args: argparse.Namespace, cfg: dict) -> dict[str, Path]:
 
         win_cloud = np.zeros((patch_px, patch_px), dtype=np.uint8)
         reproject(
-            source=cloud_mask_coarse,
+            source=cloud_mask_stage1,
             destination=win_cloud,
-            src_transform=Affine.translation(-coarse_dE, -coarse_dN) @ c_transform,
+            src_transform=c_transform,
             src_crs=TARGET_CRS,
             dst_transform=w_transform_ref,
             dst_crs=TARGET_CRS,
@@ -1090,6 +1438,42 @@ def run(args: argparse.Namespace, cfg: dict) -> dict[str, Path]:
         "dr_px": round(-fit["shift_tgt_minus_ref_m"]["dN_m"] / native_gsd, 4),
         "dc_px": round(fit["shift_tgt_minus_ref_m"]["dE_m"] / native_gsd, 4),
     }
+    final_dE = float(fit["shift_tgt_minus_ref_m"]["dE_m"])
+    final_dN = float(fit["shift_tgt_minus_ref_m"]["dN_m"])
+
+    # ------------------------------------------------------------------
+    # 3. Final Cloud & Cloud-Shadow Mask on the ground-aligned pair
+    #    Saved in the `aligned_to_reference_2021` coordinate frame (`c_transform`).
+    # ------------------------------------------------------------------
+    tgt_coarse_aligned = _warp_kompsat_stack_to_grid(
+        tgt_info["band_files"],
+        Affine.translation(final_dE, final_dN) @ c_transform,
+        c_w,
+        c_h,
+    )
+    cloud_mask_aligned, cm_stats = detect_cloud_and_shadow_mask(
+        tgt_coarse_aligned,
+        gsd_m=coarse_gsd,
+        sun_elevation_deg=sun_el_22,
+        sun_azimuth_deg=sun_az_22,
+        ref_rgbn_dn=ref_coarse,
+        calibration=cal_22,
+        buffer_m=cm_buffer_m,
+        min_area_m2=cm_min_area_m2,
+        cloud_height_range_m=cm_height_range,
+    )
+    cm_stats["coordinate_frame"] = "aligned_to_reference_2021"
+    cm_stats["aligned_shift_tgt_minus_ref_m"] = {
+        "dE_m": round(final_dE, 4),
+        "dN_m": round(final_dN, 4),
+    }
+    _write_cloudmask_tif(raw_mask_path, cloud_mask_aligned, c_transform, TARGET_CRS, cm_stats)
+    LOG.info(
+        "wrote aligned Cloud Grade C mask -> %s (%.2f%% masked, frame=%s)",
+        raw_mask_path.name,
+        100.0 * cm_stats["masked_fraction"],
+        cm_stats["coordinate_frame"],
+    )
 
     report = {
         "reference_scene": "kompsat_east_20210729",
@@ -1098,6 +1482,7 @@ def run(args: argparse.Namespace, cfg: dict) -> dict[str, Path]:
         "raw_cloudmask_path": str(raw_mask_path.relative_to(REPO_ROOT)).replace("\\", "/")
         if raw_mask_path.is_relative_to(REPO_ROOT)
         else str(raw_mask_path),
+        "raw_cloudmask_coordinate_frame": "aligned_to_reference_2021",
         "cloud_mask_stats": cm_stats,
         "coregistration": fit,
         "tie_points": [asdict(tp) for tp in ties],
@@ -1105,13 +1490,13 @@ def run(args: argparse.Namespace, cfg: dict) -> dict[str, Path]:
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
     LOG.info(
-        "solved East ground shift (2022 - 2021): dE=%+.3f m, dN=%+.3f m (%d/%d inliers, RMSE %.3f -> %.3f m)",
+        "solved East ground shift (2022 - 2021): dE=%+.3f m, dN=%+.3f m (%d/%d inliers; initial offset %.2f m, inlier scatter %.3f m)",
         fit["shift_tgt_minus_ref_m"]["dE_m"],
         fit["shift_tgt_minus_ref_m"]["dN_m"],
         fit["n_inliers"],
         fit["n_candidates_total"],
-        fit["ground_rmse_before_m"],
-        fit["ground_rmse_after_m"],
+        fit["initial_offset_m"],
+        fit["inlier_scatter_m"],
     )
     return {"coregistration_report": report_path, "raw_cloudmask": raw_mask_path}
 

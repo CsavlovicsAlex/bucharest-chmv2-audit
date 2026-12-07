@@ -104,44 +104,54 @@ def test_full_pipeline_handoff_into_role2_scripts_04_and_05(tmp_path):
     k22_dir.mkdir(parents=True)
     sp_dir.mkdir(parents=True)
 
-    # Create 220 x 220 px @ 0.55 m synthetic East KOMPSAT scenes in EPSG:32635
-    # With a known +1.65 m East, -1.10 m North header offset on 2022!
-    h, w = 220, 220
+    # Create 300 x 300 px @ 0.55 m synthetic East KOMPSAT scenes in EPSG:32635
+    # With a large +13.75 m East, -8.25 m North (~16.0 m > 12 m tolerance) header offset on 2022!
+    h, w = 300, 300
     gsd = 0.55
+    off_e, off_n = 13.75, -8.25
     e0, n0 = 432000.0, 4922000.0
     tf_21 = from_origin(e0, n0, gsd, gsd)
-    tf_22 = from_origin(e0 + 1.65, n0 - 1.10, gsd, gsd)  # same pixel array + shifted origin => +1.65 E, -1.10 N error
+    tf_22 = from_origin(e0 + off_e, n0 + off_n, gsd, gsd)  # same pixel array + shifted origin => (+13.75 E, -8.25 N) L1G error
 
     rng = np.random.default_rng(123)
     yy, xx = np.mgrid[:h, :w]
+    # Aperiodic multi-scale urban street grid so shifts > 12 m never alias to a periodic street spacing
+    ew_roads = (np.abs(yy - 52) < 3) | (np.abs(yy - 129) < 4) | (np.abs(yy - 214) < 3)
+    ns_roads = (np.abs(xx - 47) < 3) | (np.abs(xx - 138) < 4) | (np.abs(xx - 209) < 3)
     road_tex = (
         28.0
-        + 16.0 * ((np.abs((yy % 48) - 24) < 3) | (np.abs((xx % 48) - 24) < 3)).astype(np.float32)
-        + 6.0 * np.sin(xx / 4.0) * np.cos(yy / 4.0)
+        + 18.0 * (ew_roads | ns_roads).astype(np.float32)
+        + 5.0 * np.sin(xx / 17.0) * np.cos(yy / 23.0)
+        + 3.5 * np.cos((xx + 0.7 * yy) / 11.0)
         + rng.normal(0.0, 1.0, size=(h, w)).astype(np.float32)
     )
     rad_21 = np.stack([road_tex, road_tex * 1.05, road_tex * 1.08, road_tex * 1.02])
-    # Add 12 invariant flat roofs across the scene for Role 2's Script 04 (min_roofs=10)
+    # Add 12 invariant flat bright roofs across the scene for Role 2's Script 04 (min_roofs=10)
     roof_polys = []
     for idx in range(12):
-        rr = 16 + (idx // 4) * 58
-        cc = 16 + (idx % 4) * 48
-        lvl = 40.0 + idx * 5.0
-        rad_21[:, rr : rr + 24, cc : cc + 24] = np.array([lvl, lvl * 1.02, lvl * 1.04, lvl])[:, None, None]
+        rr = 20 + (idx // 4) * 58
+        cc = 20 + (idx % 4) * 48
+        lvl = 45.0 + idx * 6.5  # up to ~116.5 TOA radiance (bright white concrete PICF roofs!)
+        rad_21[:, rr : rr + 22, cc : cc + 22] = np.array([lvl, lvl * 1.02, lvl * 1.04, lvl * 0.96])[:, None, None]
         # Inset polygon by 2 m inside each roof
         rx0 = e0 + (cc + 4) * gsd
-        rx1 = e0 + (cc + 20) * gsd
+        rx1 = e0 + (cc + 18) * gsd
         ry1 = n0 - (rr + 4) * gsd
-        ry0 = n0 - (rr + 20) * gsd
+        ry0 = n0 - (rr + 18) * gsd
         roof_polys.append({"roof_id": idx + 1, "material": "concrete", "geometry": box(rx0, ry0, rx1, ry1)})
 
     cal = s02.DEFAULT_KOMPSAT_RADIANCE
     dn_21 = np.empty((4, h, w), dtype=np.uint16)
     dn_22 = np.empty((4, h, w), dtype=np.uint16)
+    rad_22 = rad_21.copy()
+    # Add a real cloud in 2022 at rows 225..255, cols 225..255 (away from the 12 PICF roofs)
+    rad_22[:, 225:255, 225:255] = np.array([155.0, 158.0, 162.0, 140.0])[:, None, None]
+    cloud_true_e = e0 + 240 * gsd
+    cloud_true_n = n0 - 240 * gsd
     for b_i, b_name in enumerate(("Red", "Green", "Blue", "NIR")):
         dn_21[b_i] = np.clip(np.rint((rad_21[b_i] - cal[b_name]["offset"]) / cal[b_name]["gain"]), 10, 16000).astype(np.uint16)
         # Apply linear haze gain/offset on 2022
-        dn_22[b_i] = np.clip(np.rint(dn_21[b_i] * 1.12 + 45.0), 10, 16000).astype(np.uint16)
+        dn_22[b_i] = np.clip(np.rint(((rad_22[b_i] - cal[b_name]["offset"]) / cal[b_name]["gain"]) * 1.08 + 35.0), 10, 16000).astype(np.uint16)
 
     for folder, prefix, tf, dn_arr, ang, grade in (
         (k21_dir, "K3A_20210729112515_35023_00114588_L1G", tf_21, dn_21, 14.2, "A"),
@@ -189,6 +199,7 @@ def test_full_pipeline_handoff_into_role2_scripts_04_and_05(tmp_path):
         "crs": "EPSG:32635",
         "role1": {
             "aoi_erosion_m": 4.0,
+            "cloud_mask": {"buffer_m": 6.0, "min_area_m2": 30.0},
             "coregistration": {"patch_size_px": 96, "patch_stride_px": 64, "veg_buffer_m": 5.0},
         },
     }
@@ -205,8 +216,9 @@ def test_full_pipeline_handoff_into_role2_scripts_04_and_05(tmp_path):
     )
     s02.run(a02, cfg)
     c_rep = json.loads((proc / "coregistration_east.json").read_text(encoding="utf-8"))
-    assert abs(c_rep["coregistration"]["shift_tgt_minus_ref_m"]["dE_m"] - 1.65) < 0.12
-    assert abs(c_rep["coregistration"]["shift_tgt_minus_ref_m"]["dN_m"] - (-1.10)) < 0.12
+    assert c_rep["raw_cloudmask_coordinate_frame"] == "aligned_to_reference_2021"
+    assert abs(c_rep["coregistration"]["shift_tgt_minus_ref_m"]["dE_m"] - off_e) < 0.12
+    assert abs(c_rep["coregistration"]["shift_tgt_minus_ref_m"]["dN_m"] - off_n) < 0.12
 
     # Run Script 03
     a03 = s03.build_parser().parse_args(
@@ -219,10 +231,18 @@ def test_full_pipeline_handoff_into_role2_scripts_04_and_05(tmp_path):
     cm_060 = proc / "kompsat_east_20220719_0p60m_cloudmask.tif"
     assert ref_060.exists() and tgt_060.exists() and cm_060.exists()
 
-    # Verify exported 2022 pixels are genuinely aligned to < 0.25 px with 2021!
-    with rasterio.open(ref_060) as sr, rasterio.open(tgt_060) as st:
-        r_mid = sr.read(1)[30:-30, 30:-30].astype(np.float64)
-        t_mid = st.read(1)[30:-30, 30:-30].astype(np.float64)
+    # Verify exported 2022 pixels are genuinely aligned to < 0.25 px with 2021,
+    # AND the cloud mask lands right on the aligned 2022 cloud (not double-shifted!) while sparing bright roofs!
+    with rasterio.open(ref_060) as sr, rasterio.open(tgt_060) as st, rasterio.open(cm_060) as scm:
+        assert scm.tags().get("coordinate_frame") == "aligned_to_reference_2021"
+        r_mid = sr.read(1)[20:160, 20:160].astype(np.float64)
+        t_mid = st.read(1)[20:160, 20:160].astype(np.float64)
+        cm_arr = scm.read(1)
+        cr_idx, cc_idx = scm.index(cloud_true_e, cloud_true_n)
+        assert cm_arr[cr_idx, cc_idx] == 1
+        # Brightest PICF roof (#12, idx=11: rr=136, cc=164) must NOT be cloud-masked!
+        rr_idx, rc_idx = scm.index(e0 + 175 * gsd, n0 - 147 * gsd)
+        assert cm_arr[rr_idx, rc_idx] == 0
     dr_res, dc_res, _ = s02.subpixel_patch_shift_tgt_minus_ref(r_mid, t_mid, upsample_factor=20, max_shift_px=15.0)
     assert abs(dr_res) < 0.25 and abs(dc_res) < 0.25
 
