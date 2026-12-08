@@ -58,6 +58,7 @@
 *.safetensors
 *.onnx
 .cache/
+cache/
 hf_cache/
 huggingface/
 

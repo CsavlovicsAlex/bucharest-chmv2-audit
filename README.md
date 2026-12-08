@@ -19,13 +19,13 @@ In cities, off-nadir viewing angles make tall trees lean over streets, low sun a
 | # | Question | Data | Controlled → Tested |
 |---|----------|------|---------------------|
 | **RQ1** – Off-nadir geometry | How much does a ~10° jump in off-nadir angle (14.2° → 24.5°) shift tree footprints horizontally and destabilize predicted heights vertically? | KOMPSAT-3A East pair, 2021-07-29 vs. 2022-07-19 | Sensor (0.55 m), season, sun elevation (~63°) → off-nadir angle |
-| **RQ2** – Pixel scale (GSD) | CHMv2 expects ~0.60 m GSD. How does feeding native-resolution imagery bias urban tree heights? | Parcul Grozăvești, 661 crowns: Pléiades Neo 0.30 m, KOMPSAT-3A 0.55 m, SPOT 7 1.50 m, static WRI CHMv2 | Same crowns → native vs. resampled 0.60 m GSD |
+| **RQ2** – Pixel scale (GSD) | CHMv2 expects ~0.60 m GSD. How does feeding native-resolution imagery bias urban tree heights? | Parcul Grozăvești 661 crowns (`0.30 m`, `1.50 m`) + Parcul Carol I 3-sensor overlap (`0.30 m` Pléiades Neo, `0.55 m` KOMPSAT-3A, `1.50 m` SPOT 7, static WRI CHMv2 — see [INTERFACE.md §5.4](INTERFACE.md#54-dataset-audit-finding-roles-2--3-please-read--kompsat-3a-over-parcul-grozavesti)) | Same crowns / park canopy → native vs. resampled 0.60 m GSD |
 | **RQ3** – Negative controls | When CHMv2 predicts height on buildings/roads, how much is pure hallucination vs. off-nadir tree spillover? | OSM + Global Building Atlas footprints, VHR / Sentinel-2 NDVI mask | H_true = 0 m → Zone 1 (>15 m from trees) vs. Zone 2 (0–15 m), at 14.2° vs. 24.5° |
 | *Stretch* – Solar azimuth | How do noon vs. afternoon shadows change heights and false positives? | Pléiades Neo 2023-08-02 vs. KOMPSAT-3A West 2022-06-22 | Common 0.60 m GSD → shadow direction |
 
 ## Key methods
 
-- **Parallax:** a tree of height *h* seen at off-nadir angle θ is displaced by **Δd = h · tan(θ)** (20 m tree: 5.1 m at 14.2°, 9.1 m at 24.5°).
+- **Parallax:** a tree of height *h* viewed at ground incidence angle θ_inc (larger than the spacecraft off-nadir angle due to Earth curvature) is displaced by **Δd = h · tan(θ_inc)** (20 m tree: 5.5 m at 14.2° off-nadir / 15.4° incidence, 10.1 m at 24.5° off-nadir / 26.7° incidence; 9.5 m 2D differential shift including azimuth rotation).
 - **Stratified negative controls:** NDVI vegetation mask + 15 m buffer split built-up areas into **Zone 1** (pure built-up, any predicted height is a hallucination) and **Zone 2** (canopy spillover: parallax + decoder edge bleeding).
 - **Shift vs. height:** crowns are scored at object level (ΔH_p95, ΔH_max, MAE, RMSE, Bland–Altman), with 2D cross-correlation to measure horizontal crown shift (Δx, Δy) separately from vertical instability (ΔĤ).
 - **Pre-processing:** cloud / cloud-shadow masking, sub-pixel co-registration on flat road intersections only, PICF (pseudo-invariant roof) radiometric matching, bicubic resampling to 0.60 m.
@@ -59,7 +59,7 @@ bucharest-chmv2-audit/
 
 | Step | Script | Owner |
 |------|--------|-------|
-| 01 | `01_parse_metadata_and_overlap.py` – read off-nadir angle, azimuths, sun elevation; build overlap AOIs | Role 1 |
+| 01 | `01_parse_metadata_and_overlap.py` – read off-nadir & ground incidence angles, azimuths, sun elevation; build overlap AOIs | Role 1 |
 | 02 | `02_cloud_mask_and_coregister.py` – cloud/shadow mask, ground-only co-registration | Role 1 |
 | 03 | `03_resample_and_export_cutouts.py` – native and 0.60 m cutouts | Role 1 |
 | 04 | `04_picf_radiometric_match.py` – PICF histogram/moment matching | Role 2 |
