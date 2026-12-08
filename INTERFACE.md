@@ -66,6 +66,7 @@ predictions/ kompsat_east_20220719_0p60m_picf_chmv2.tif   Role 2, Script 05
 | 01 `parse_metadata_and_overlap` | Role 1 | `raw/` tiles + `_Aux.xml` / `.DIM` + `06_Vector_Data` | `processed/scene_metadata.csv`, `processed/scene_parallax_summary.json`, `vectors/*_aoi.geojson` |
 | 02 `cloud_mask_and_coregister` | Role 1 | raw East tiles, `east_overlap_aoi.geojson` | `processed/coregistration_east.json`, raw East cloud mask |
 | 03 `resample_and_export_cutouts` | Role 1 | raw tiles, `coregistration_east.json`, AOIs | `processed/<sensor>_<area>_<date>_<gsd>.tif` + `*_cloudmask.tif`, `processed/registration_validation_east.json` |
+| 03b `suggest_picf_roofs` | Roles 1 + 2 | East `0p60m` cutouts + cloud mask, OSM footprints | `vectors/picf_roofs.geojson`, `processed/picf_roofs_contact_sheet.png`, `processed/picf_roofs_summary.json` |
 | 04 `picf_radiometric_match` | Role 2 | East cutouts + cloud masks, `vectors/picf_roofs.geojson` | `processed/*_picf.tif`, `processed/*_raw8.tif` |
 | 05 `chmv2_sliding_inference` | Role 2 | cutouts (`*_picf.tif` for East), cloud masks | `predictions/*_chmv2.tif` |
 | 06 `fetch_static_wri_chmv2` | Role 2 | AOIs or cutouts (for the grid), internet | `predictions/static_wri_chmv2_*.tif`, cache in `raw/wri_chmv2/` |
@@ -259,6 +260,9 @@ python src/role1_geospatial/02_cloud_mask_and_coregister.py
 
 # 3. Single-pass warp & stack native + 0.60 m cutouts (1=R,2=G,3=B,4=NIR) and per-grid cloud masks
 python src/role1_geospatial/03_resample_and_export_cutouts.py
+
+# 3b. Propose & visually verify 25 stratified PICF flat roofs (asphalt + concrete) for Script 04
+python src/role1_geospatial/03b_suggest_picf_roofs.py
 ```
 
 ## 10. Role 2 scripts — how to run

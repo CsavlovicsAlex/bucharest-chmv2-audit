@@ -4,7 +4,8 @@
 |--------|--------------|--------|
 | `01_parse_metadata_and_overlap.py` | parse `_Aux.xml` / `DIM_*.XML` / `SPOT7_*`, compute `tan(θ_inc)` (ground incidence) & 2D parallax shift vectors, export `east_overlap_aoi.geojson`, `grozavesti_park_aoi.geojson` & `carol_park_aoi.geojson` in `EPSG:32635` | done, tested offline |
 | `02_cloud_mask_and_coregister.py` | 2022 Grade-C cloud & solar-projected shadow mask (sparing permanent bright roofs), flat-ground sub-pixel phase correlation (`2022 -> 2021`) | done, tested offline |
-| `03_resample_and_export_cutouts.py` | single-pass strip-windowed warp of native (`0p30m`, `0p55m`, `1p50m`) & `0p60m` cutouts (`1=R, 2=G, 3=B, 4=NIR`) and matching `*_cloudmask.tif` grids | done, tested offline |
+| `03_resample_and_export_cutouts.py` | single-pass strip-windowed warp of native (`0p30m`, `0p55m`, `1p50m`) & `0p60m` cutouts (`1=R, 2=G, 3=B, 4=NIR`), matching `*_cloudmask.tif` grids, and post-export hold-out registration validation | done, tested offline |
+| `03b_suggest_picf_roofs.py` | discover, filter (`5 m` inset, cloud-free, low-CV, IRLS temporally invariant), and spatially/albedo-stratify 25 `asphalt` + `concrete` PICF roofs (`data/vectors/picf_roofs.geojson`) + `2021 vs. 2022` visual QA contact sheet | done, tested offline |
 
 Inputs, outputs, how to run and how to test: [INTERFACE.md](../../INTERFACE.md) (§2, §5, §8, §9.1).
 
