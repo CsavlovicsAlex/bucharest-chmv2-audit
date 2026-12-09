@@ -12,6 +12,7 @@ paths:
 aoi:
   east_overlap: data/vectors/east_overlap_aoi.geojson        # produced by Script 01
   grozavesti_park: data/vectors/grozavesti_park_aoi.geojson  # produced by Script 01
+  carol_park: data/vectors/carol_park_aoi.geojson            # 3-sensor (0.30m/0.55m/1.50m) overlap, Script 01
 
 model:
   hf_id: facebook/dinov3-vitl16-chmv2-dpt-head
@@ -27,11 +28,53 @@ controls:
 
 scenes:
   kompsat_east_2021:
+    tile_id: K3A_20210729112515_35023_00114588_L1G
     date: 2021-07-29
     off_nadir_deg: 14.2
     sun_elevation_deg: 62.6
+    cloud_grade: A
   kompsat_east_2022:
+    tile_id: K3A_20220719113917_40388_00046443_L1G
     date: 2022-07-19
     off_nadir_deg: 24.5
     sun_elevation_deg: 63.2
     cloud_grade: C
+  kompsat_groz_candidates:
+    - K3A_20190707110852_23643_00026799_L1G   # 2019-07-07, 5.5 deg, Cloud A (preferred)
+    - K3A_20210825112350_35431_00069107_L1G   # 2021-08-25, 15.6 deg, Cloud B (fallback)
+  pleiades_groz_2023:
+    date: 2023-08-02
+    native_gsd_m: 0.30
+  spot7_groz_2021:
+    date: 2021-08-20
+    time_utc: "08:43:37"
+    native_gsd_m: 1.50
+
+role1:
+  raw_subdirs:
+    kompsat: 01_KOMPSAT-3A_Bucharest_2019-2022
+    pleiades: 02_Pleiades-Neo_Bucharest_2023-08-02
+    spot7: 03_SPOT-7_Bucharest_2021-08-20
+    vectors: 06_Vector_Data
+  aoi_erosion_m: 10.0                         # inward margin on East overlap so shifts avoid border nodata
+  grozavesti_bbox_wgs84: [26.053, 44.434, 26.061, 44.441]   # W, S, E, N fallback from Data Guide §10.2
+  grozavesti_buffer_m: 50.0                   # context buffer around the 661 park crowns
+  carol_park_bounds_utm35: [427440.0, 4918150.0, 428340.0, 4919050.0]  # 900x900m Parcul Carol I (100% PNEO+K3A+SPOT7)
+  kompsat_radiance_default:                   # L = gain * DN + offset (W m^-2 sr^-1 um^-1), Data Guide §3.4
+    Blue:  {gain: 0.0362, offset: -22.1416}
+    Green: {gain: 0.0249, offset: -14.0210}
+    Red:   {gain: 0.0229, offset: -13.0457}
+    NIR:   {gain: 0.0130, offset: -10.2834}
+  cloud_mask:
+    buffer_m: 20.0                            # morphological safety dilation around clouds & shadows
+    min_area_m2: 250.0                        # ignore small bright objects (< ~15x15 m); real clouds are much larger
+    cloud_height_range_m: [300.0, 4000.0]     # plausible summer cloud base range for shadow search
+  coregistration:
+    ndvi_veg_threshold: 0.20                  # radiance NDVI threshold to mask trees/grass
+    veg_buffer_m: 15.0                        # exclude leaning boulevard crowns from ground correlation
+    patch_size_px: 256                        # ground patch window size (at 0.55 m = ~141 m)
+    patch_stride_px: 512                      # grid spacing when sampling flat paved patches
+    upsample_factor: 20                       # 1/20 px (~2.75 cm) sub-pixel phase correlation precision
+    min_valid_fraction: 0.35                  # minimum unmasked flat-ground fraction per patch
+    max_shift_m: 30.0                         # physical sanity cap on L1G geolocation offset
+    ransac_residual_m: 1.50                   # inlier threshold for robust ground translation fit

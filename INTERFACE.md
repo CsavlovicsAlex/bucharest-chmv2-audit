@@ -38,13 +38,11 @@ To change a rule, change it here first and tell the team.
 
 ## 2. File naming
 
-**[PROPOSED]**
-
 ```
 <sensor>_<area>_<date>_<gsd>[_<step>].tif
 
 sensor : kompsat | pleiades | spot7 | sentinel2
-area   : east | west | groz            (groz = Parcul Grozavesti)
+area   : east | west | groz | carol    (groz = Parcul Grozavesti, carol = Parcul Carol I 3-sensor overlap)
 date   : acquisition date, YYYYMMDD
 gsd    : pixel size with p for the dot: 0p30m, 0p55m, 0p60m, 1p50m
 step   : what was done to it (optional), e.g. cloudmask, picf, chmv2
@@ -65,9 +63,10 @@ predictions/ kompsat_east_20220719_0p60m_picf_chmv2.tif   Role 2, Script 05
 
 | Script | Owner | Reads | Writes |
 |--------|-------|-------|--------|
-| 01 `parse_metadata_and_overlap` | Role 1 | `raw/` tiles + `_Aux.xml` / `.DIM` | `processed/scene_metadata.csv`, `vectors/*_aoi.geojson` |
-| 02 `cloud_mask_and_coregister` | Role 1 | raw tiles | co-registered tiles, `processed/*_cloudmask.tif` |
-| 03 `resample_and_export_cutouts` | Role 1 | co-registered tiles, AOIs | `processed/<sensor>_<area>_<date>_<gsd>.tif` |
+| 01 `parse_metadata_and_overlap` | Role 1 | `raw/` tiles + `_Aux.xml` / `.DIM` + `06_Vector_Data` | `processed/scene_metadata.csv`, `processed/scene_parallax_summary.json`, `vectors/*_aoi.geojson` |
+| 02 `cloud_mask_and_coregister` | Role 1 | raw East tiles, `east_overlap_aoi.geojson` | `processed/coregistration_east.json`, raw East cloud mask |
+| 03 `resample_and_export_cutouts` | Role 1 | raw tiles, `coregistration_east.json`, AOIs | `processed/<sensor>_<area>_<date>_<gsd>.tif` + `*_cloudmask.tif`, `processed/registration_validation_east.json` |
+| 03b `suggest_picf_roofs` | Roles 1 + 2 | East `0p60m` cutouts + cloud mask, OSM footprints | `vectors/picf_roofs.geojson`, `processed/picf_roofs_contact_sheet.png`, `processed/picf_roofs_summary.json` |
 | 04 `picf_radiometric_match` | Role 2 | East cutouts + cloud masks, `vectors/picf_roofs.geojson` | `processed/*_picf.tif`, `processed/*_raw8.tif` |
 | 05 `chmv2_sliding_inference` | Role 2 | cutouts (`*_picf.tif` for East), cloud masks | `predictions/*_chmv2.tif` |
 | 06 `fetch_static_wri_chmv2` | Role 2 | AOIs or cutouts (for the grid), internet | `predictions/static_wri_chmv2_*.tif`, cache in `raw/wri_chmv2/` |
@@ -82,41 +81,61 @@ predictions/ kompsat_east_20220719_0p60m_picf_chmv2.tif   Role 2, Script 05
 
 ## 5. `data/processed/`
 
-**[PROPOSED]** — Role 1 please confirm or correct.
+Confirmed by Role 1 against `01_DATA_GUIDE.pdf`.
 
 ### 5.1 Image cutouts — `<sensor>_<area>_<date>_<gsd>.tif` (Role 1, Script 03)
 
 | Property | Value |
 |----------|-------|
 | CRS | EPSG:32635 |
-| Bands | **1 = Red, 2 = Green, 3 = Blue, 4 = NIR** (NIR only if the sensor has it; Role 3 needs it for NDVI). Reorder from the delivery order (often B,G,R,NIR) here, so nobody else has to |
-| Data type | the sensor's original type (usually `uint16`), no stretch applied |
-| Nodata | `0` in all bands, declared as the GeoTIFF nodata value |
-| Resampled (`0p60m`) | bicubic; grid edges on multiples of 0.60 m |
-| East pair (14.2° and 24.5°) | **identical grid**: same transform, width and height for 2021 and 2022, so pixel (r, c) is the same ground in both |
-| Native | the sensor's own pixel size, not resampled |
+| Bands | **1 = Red, 2 = Green, 3 = Blue, 4 = NIR**. Stacked from KOMPSAT-3A pan-sharpened `_PR/_PG/_PB/_PN.tif`, Pléiades Neo `_RGB_` + `_NED_` band 1, or SPOT 7 bands 1–4 |
+| Data type | the sensor's original type (`uint16` 14-bit DN for KOMPSAT-3A; `uint8` display/ortho DN for Pléiades Neo and SPOT 7), no stretch applied |
+| Nodata | `0` in all bands, declared as the GeoTIFF nodata value. Valid in-footprint pixels with raw `DN == 0` are clamped to `1` so `np.all(bands != 0, axis=0)` never drops dark valid shadow pixels |
+| Resampled (`0p60m`) | bicubic (`Resampling.cubic`), single-pass warp from raw sensor grid; grid edges on multiples of 0.60 m |
+| East pair (14.2° and 24.5°) | **identical grid**: same transform, width and height for 2021 and 2022, with Script 02's ground-only sub-pixel shift composed directly into the 2022 warp |
+| Native | the sensor's own pixel size (`0.30 m`, `0.55 m`, `1.50 m`), snapped to metric multiples in EPSG:32635 |
 
 | Area | Sensor | Native | Resampled |
 |------|--------|--------|-----------|
 | East overlap | KOMPSAT-3A 2021-07-29 (14.2°) | `kompsat_east_20210729_0p55m.tif` | `kompsat_east_20210729_0p60m.tif` |
 | East overlap | KOMPSAT-3A 2022-07-19 (24.5°) | `kompsat_east_20220719_0p55m.tif` | `kompsat_east_20220719_0p60m.tif` |
-| Grozăvești | Pléiades Neo | `pleiades_groz_<date>_0p30m.tif` | `pleiades_groz_<date>_0p60m.tif` |
-| Grozăvești | KOMPSAT-3A | `kompsat_groz_<date>_0p55m.tif` | `kompsat_groz_<date>_0p60m.tif` |
-| Grozăvești | SPOT 7 | `spot7_groz_<date>_1p50m.tif` | `spot7_groz_<date>_0p60m.tif` |
+| Grozăvești (661 crowns) | Pléiades Neo 2023-08-02 | `pleiades_groz_20230802_0p30m.tif` | `pleiades_groz_20230802_0p60m.tif` |
+| Grozăvești (661 crowns) | SPOT 7 2021-08-20 | `spot7_groz_20210820_1p50m.tif` | `spot7_groz_20210820_0p60m.tif` |
+| Grozăvești (661 crowns) | KOMPSAT-3A | *not available — see §5.4* | *not available — see §5.4* |
+| Carol I (3-sensor overlap) | Pléiades Neo 2023-08-02 | `pleiades_carol_20230802_0p30m.tif` | `pleiades_carol_20230802_0p60m.tif` |
+| Carol I (3-sensor overlap) | KOMPSAT-3A 2021-08-25 | `kompsat_carol_20210825_0p55m.tif` | `kompsat_carol_20210825_0p60m.tif` |
+| Carol I (3-sensor overlap) | SPOT 7 2021-08-20 | `spot7_carol_20210820_1p50m.tif` | `spot7_carol_20210820_0p60m.tif` |
 
-### 5.2 Cloud / shadow masks — `<cutout name>_cloudmask.tif` (Role 1, Script 02)
+### 5.2 Cloud / shadow masks — `<cutout name>_cloudmask.tif` (Role 1, Scripts 02–03)
 
 | Property | Value |
 |----------|-------|
-| Grid | exactly the same as the cutout it belongs to |
+| Grid | **identical** to the cutout it belongs to (detected in Script 02 on the ground-aligned `2021` reference frame and warped onto both `0p55m` and `0p60m` cutout grids in Script 03 without double-shifting; tagged `coordinate_frame="aligned_to_reference_2021"`) |
 | Data type | `uint8`, 1 band |
 | Values | **`1` = cloud or cloud shadow (exclude)**, `0` = clear |
 
-### 5.3 Scene metadata — `scene_metadata.csv` (Role 1, Script 01)
+### 5.3 Scene metadata & registration diagnostics (Role 1, Scripts 01–02)
 
-One row per scene, columns:
-`scene_id, sensor, date, time_utc, off_nadir_deg, sat_azimuth_deg, sun_elevation_deg, sun_azimuth_deg, native_gsd_m, cloud_grade, source_file`.
-`scene_id` is the file-name prefix, e.g. `kompsat_east_20220719`.
+- `scene_metadata.csv` — one row per scene, columns:
+  `scene_id, sensor, date, time_utc, off_nadir_deg, incidence_deg, sat_azimuth_deg, sun_elevation_deg, sun_azimuth_deg, native_gsd_m, cloud_grade, source_file`.
+  `scene_id` is the file-name prefix, e.g. `kompsat_east_20220719`. `off_nadir_deg` holds the spacecraft off-nadir angle (`Angle/OffNadir` in KOMPSAT, `VIEWING_ANGLE` in DIMAP v2; left blank if omitted), whereas `incidence_deg` holds the ground target incidence / view zenith angle (`Angle/Incidence` in KOMPSAT, `INCIDENCE_ANGLE` in DIMAP, or spherical-Earth fallback from `off_nadir_deg` if missing).
+- `scene_parallax_summary.json` — per-scene `tan_theta` (`tan(incidence_deg)`), expected 20 m tree displacement (`Δd = h · tan(θ_inc)`), and 2D differential parallax vector between the 2021 and 2022 East passes.
+- `coregistration_east.json` — sub-pixel ground-plane shift `(dx_m, dy_m)` applying `2022 -> 2021`, tie-point count, `initial_offset_m`, `inlier_scatter_m`, leave-one-out `holdout_rmse_m`, 2D `affine_trend` slopes, `raw_cloudmask_coordinate_frame` (`"aligned_to_reference_2021"`), and post-export `independent_check` summary.
+- `registration_validation_east.json` & `registration_residuals_east.png` — independent registration accuracy check measured by Script 03 on `256 × 256` flat-ground patches of the exported `0p60m` East cutouts that do not overlap any Script 02 fit window, plus residual-vs-Easting/Northing trend plots.
+
+### 5.4 Dataset audit finding (Roles 2 & 3 please read!) — KOMPSAT-3A over Parcul Grozăvești
+
+Pixel-level verification by Role 1 discovered an inaccuracy in the Masterclass `01_DATA_GUIDE.pdf` (Figure 1 & §10.2): **none of the 8 KOMPSAT-3A tiles in the Masterclass package contain valid (`DN > 0`) pixels over Parcul Grozăvești** (`E = 424,706–425,249 m, N = 4,920,553–4,921,232 m` in `EPSG:32635`).
+
+- Although both `K3A_20190707...00026799_L1G` and `K3A_20210825...00069107_L1G` have outer North-up GeoTIFF bounding boxes that enclose the park, KOMPSAT-3A's `97.5°` sun-synchronous scan strip is rotated ~`11°` inside each file:
+  - In `2019-07-07` (`00026799`), valid pixels at the park's latitude start at `E = 425,408 m` (`160 m` east of the park), placing Parcul Grozăvești inside the `0`-filled bottom-left corner triangle.
+  - In `2021-08-25` (`00069107`), valid pixels at the park's longitude start at `N = 4,919,100 m` (`1.4 km` south of the park), placing Parcul Grozăvești inside the `0`-filled top-left corner triangle.
+- **How Roles 2 & 3 should run RQ2 (Scale / GSD Sensitivity)**:
+  1. **Individual Crown Level (`groz` — 661 Parcul Grozăvești crowns)**: Run & score **Pléiades Neo (`0.30 m` vs. `0.60 m`)**, **SPOT 7 (`1.50 m` vs. `0.60 m`)**, and **Static Meta/WRI CHMv2 (`~0.85 m`)** across `grozavesti_crowns.geojson` (already exported in `EPSG:32635` by Script 01).
+  2. **True 3-Sensor Same-Park Overlap (`carol` — Parcul Carol I, `900 × 900 m`, `45%` mature tree canopy, `0%` cloud)**: Inside the `7.76 km²` triple intersection of Pléiades Neo ∩ KOMPSAT-3A `2021-08-25` ∩ full SPOT 7 `.JP2` *(note: Parcul Izvor's northern half crosses `2021-08-25`'s rotated top scan edge, whereas Parcul Carol I `[427440, 4918150, 428340, 4919050]` is 100% inside all three sensors)*, Role 1 exported all **6 co-registered cutouts** (`pleiades_carol_20230802_{0p30m,0p60m}`, `kompsat_carol_20210825_{0p55m,0p60m}`, `spot7_carol_20210820_{1p50m,0p60m}`). Here KOMPSAT-3A (`2021-08-25`) and SPOT 7 (`2021-08-20`) were acquired **just 5 days apart**, and all three `0p60m` rasters share an identical `1500 × 1501` grid!
+- **Verified East Bucharest physics & registration numbers for Paper §2, §3 & §4**:
+  - Un-orthorectified KARI L1G offset (`2022 - 2021`, `AverageHeight = 67.00 m` in 2021 vs. `60.66 m` in 2022): solved uniform translation `dE = +20.786 m, dN = -11.534 m` (**initial L1G offset `23.76 m`**; **tie-point inlier scatter `0.304 m`** across `n = 14` inliers of `22` high-SNR / `32` candidate patches; **leave-one-out tie-point hold-out RMSE `0.312 m`**, median `0.155 m`). On **`28` independent post-export `0p60m` hold-out patches** spanning `8.2 km` (excluding all fit windows), the **median residual shift is `(-0.06 m East, +0.03 m North)`** (median magnitude **`0.57 m` / `0.94 px`**, robust RMSE **`1.08 m` / `1.80 px`** across `25/28` patches, reflecting un-orthorectified L1G terrain undulations around KARI's constant-height projection plane). Fitting a 2D affine model barely changes residual scatter (`0.304 m -> 0.299 m` on tie points; `1.02 m -> 0.97 m` on independent patches, slopes `≤ 0.01–0.11 m/km`), confirming no systematic rotation or scale drift across the East AOI. Aligning before temporal cloud/shadow screening and normalizing cloud whiteness by solar band irradiance (`E_sun`) yielded a **`7.58%`** 2022 Cloud Grade C masked fraction (`100%` of saturated cumulus interiors covered while sparing invariant bright PICF roofs).
+  - Viewing geometry (`2021` vs. `2022`, referred to throughout the paper as the **`14.2° vs. 24.5° off-nadir`** pair): spacecraft `off_nadir = 14.21°` / ground `incidence = 15.44°` (`sat_az = 193.54°`) in 2021 vs. `off_nadir = 24.53°` / ground `incidence = 26.74°` (`sat_az = 261.63°`) in 2022. Using the ground incidence angle in `Δd = h · tan(θ_inc)` (and accounting for both tilt and satellite azimuth rotation between passes), a `20 m` tree top undergoes a theoretical **2D vector shift of `9.51 m` (`+8.68 m` East, `-3.90 m` North, azimuth `114.2°` ESE)** in addition to the `+4.55 m` scalar radial difference (`5.52 m -> 10.08 m`).
 
 ## 6. PICF-matched cutouts
 
@@ -176,12 +195,13 @@ Canopy-height rasters from Role 2 (Scripts 05–06), read by Role 3 (Scripts 08�
 
 ## 8. `data/vectors/`
 
-**[PROPOSED]** — Roles 1 and 3 please confirm or correct. The Role 3 export rows below document the current Script 07 contract. Vector outputs use GeoJSON in EPSG:32635.
+Role 1 AOIs are confirmed; Role 3 vector schemas follow the current Script 07 contract below. Vector outputs use GeoJSON in EPSG:32635.
 
 | File | Producer | Content | Required attributes |
 |------|----------|---------|---------------------|
 | `east_overlap_aoi.geojson` | Role 1 | 1 polygon: overlap of the 2021 and 2022 East tiles | — |
-| `grozavesti_park_aoi.geojson` | Role 1 | 1 polygon: Parcul Grozăvești study area | — |
+| `grozavesti_park_aoi.geojson` | Role 1 | 1 polygon: Parcul Grozăvești study area (661 crowns) | — |
+| `carol_park_aoi.geojson` | Role 1 | 1 polygon: Parcul Carol I (`900 × 900 m`) 100%-valid triple-sensor (`0.30 m` / `0.55 m` / `1.50 m`) overlap | — |
 | `<source>_buildings_east.geojson` | Role 3 | polygonal building footprints for one validated source label; e.g. OSM → `osm_buildings_east.geojson`, GBA → `gba_buildings_east.geojson`; repeated files with the same label may be combined | `source` (actual source label), `source_labels`, `source_id`, `type=building`, `zone`, `distance_m`, `coverage_status`; source attributes retained |
 | `<source>_roads_east.geojson` | Role 3 | polygonal road-surface geometries for one validated source label; e.g. OSM → `osm_roads_east.geojson` | `source` (actual source label), `source_labels`, `source_id`, `type=road`, `zone`, `distance_m`, `coverage_status`; `highway` and other source attributes retained when present |
 | `zone1_pure_builtup.geojson` | Role 3 | combined eligible building/road surfaces strictly more than 15 m from mapped vegetation | `source` (actual label, or `multiple` for a deduplicated cross-source geometry), `source_labels`, available `source_id`, `type` (`building` / `road`), `zone`, `distance_m`, `coverage_status` |
@@ -191,7 +211,7 @@ Canopy-height rasters from Role 2 (Scripts 05–06), read by Role 3 (Scripts 08�
 | `grozavesti_crowns.geojson` | Role 3 | the 661 delineated tree crowns | `crown_id` (unique integer) |
 | `picf_roofs.geojson` | Roles 1 + 2 together (plan, Week 2) | 20–30 (target 25) PICF roofs in the East overlap, see §8.1 | `roof_id` (unique integer), `material` (`concrete` / `asphalt` / `other`) |
 
-The two AOI paths are in the config and read automatically by Script 06.
+The three AOI paths are in the config and read automatically by Script 06.
 
 Script 07 requires a source label in `SOURCE=PATH` for each building or road input. Labels are lowercase filename-safe slugs of at most 48 characters, starting with a letter and containing only letters, digits, `_` or `-`. Exports are named `<source>_buildings_east.geojson` or `<source>_roads_east.geojson`. Different providers are never combined into a file named for only one provider. Exact duplicate surfaces are retained once in combined strata with `source=multiple`, comma-delimited `source_labels`, and `duplicate_source_provenance` containing source IDs and attributes. A source-specific export retains the matching source label and source feature records. If an ID field is supplied, its original value remains in the source properties and the derived `source_id` is source-qualified; without one, Script 07 uses the input row position. Its additional geometry diagnostics are `geometry_repair` and `excluded_components`; a `duplicate_source_provenance` JSON array is written when deduplication combines source records.
 
@@ -213,8 +233,8 @@ Selection criteria for each roof polygon:
 |-----------|-----|
 | Flat roof, concrete or asphalt / bitumen | looks the same from 14.2° and 24.5°; no tilt or self-shadow |
 | Large: at least ~20 × 20 m | many clean pixels (≥ ~1,000 at 0.60 m) |
-| Low building, ideally ≤ ~10 m (1–3 storeys) | roofs are shifted by Δd = h · tan(θ) between the scenes (ground-only co-registration); a 10 m roof moves ~2 m more at 24.5° than at 14.2°, a 30 m roof ~6 m |
-| Polygon drawn ≥ 3 m inside the roof edges | the polygon stays on the roof in both scenes despite that shift |
+| Low building, ideally ≤ ~10 m (1–3 storeys) | roofs are shifted by Δd = h · tan(θ_inc) between the scenes (ground-only co-registration); between 14.2° and 24.5° off-nadir (15.4° vs. 26.7° ground incidence), a 10 m roof shifts ~2.3 m radially (~4.8 m in 2D with azimuth rotation), a 30 m roof ~6.8 m radially (~14.3 m in 2D) |
+| Polygon drawn ≥ 3–5 m inside the roof edges | the polygon stays on the roof in both scenes despite that shift (≥ 3 m on single-storey roofs, ≥ 5 m on ~10 m roofs) |
 | Uniform surface: no solar panels, rooftop gardens, HVAC clusters, parked cars, construction | nothing that could change between 2021 and 2022 |
 | Not cloud / cloud shadow in either scene (check the 2022 cloud mask) | haze must not bias the reference |
 | Not shaded by taller buildings or trees in either scene | shadows differ between the dates |
@@ -231,10 +251,27 @@ save as `data/vectors/picf_roofs.geojson` (EPSG:32635).
 |-----|---------|
 | `crs` | `EPSG:32635` |
 | `paths.*` | `raw`, `processed`, `predictions`, `vectors`, `figures` (relative to the repo root) |
-| `aoi.east_overlap`, `aoi.grozavesti_park` | AOI GeoJSON paths (Section 8) |
+| `aoi.east_overlap`, `aoi.grozavesti_park`, `aoi.carol_park` | AOI GeoJSON paths (Section 8) |
 | `model.*` | `hf_id`, `dtype`, `target_gsd_m` (0.60), `chip_size_px` (512), `chip_overlap` (0.5), `blend_window` (hann) |
 | `controls.*` | `vegetation_buffer_m` (15), `fpr_thresholds_m` ([1.0, 2.0]) |
-| `scenes.*` | date, off-nadir angle, sun elevation (and cloud grade) of the East pair |
+| `scenes.*` | tile IDs, dates, off-nadir angles, sun elevations and cloud grades |
+| `role1.*` | raw subfolder names, AOI buffers, KOMPSAT radiance constants, cloud-mask and co-registration settings |
+
+### 9.1 Role 1 scripts — how to run
+
+```bash
+# 1. Parse XML/DIM metadata, compute parallax tan(theta), and write East & Grozavesti AOIs
+python src/role1_geospatial/01_parse_metadata_and_overlap.py
+
+# 2. Build 2022 Grade-C cloud/shadow mask and solve flat-ground sub-pixel shift (2022 -> 2021)
+python src/role1_geospatial/02_cloud_mask_and_coregister.py
+
+# 3. Single-pass warp & stack native + 0.60 m cutouts (1=R,2=G,3=B,4=NIR) and per-grid cloud masks
+python src/role1_geospatial/03_resample_and_export_cutouts.py
+
+# 3b. Propose & visually verify 25 stratified PICF flat roofs (asphalt + concrete) for Script 04
+python src/role1_geospatial/03b_suggest_picf_roofs.py
+```
 
 ## 10. Role 2 scripts — how to run
 
