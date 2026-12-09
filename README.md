@@ -29,7 +29,7 @@ In cities, off-nadir viewing angles make tall trees lean over streets, low sun a
 - **Stratified negative controls:** NDVI vegetation mask + 15 m buffer split built-up areas into **Zone 1** (pure built-up, any predicted height is a hallucination) and **Zone 2** (canopy spillover: parallax + decoder edge bleeding).
 - **Shift vs. height:** crowns are scored at object level (ΔH_p95, ΔH_max, MAE, RMSE, Bland–Altman), with 2D cross-correlation to measure horizontal crown shift (Δx, Δy) separately from vertical instability (ΔĤ).
 - **Pre-processing:** cloud / cloud-shadow masking, sub-pixel co-registration on flat road intersections only, PICF (pseudo-invariant roof) radiometric matching, bicubic resampling to 0.60 m.
-- **Inference:** zero-shot CHMv2, 512 × 512 sliding windows, 50% overlap, Hann blending, fp16.
+- **Inference:** zero-shot CHMv2, 512 × 512 sliding windows, 50% overlap, Hann blending, bfloat16.
 
 ## Repository structure
 

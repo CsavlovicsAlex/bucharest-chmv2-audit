@@ -174,7 +174,7 @@ Canopy-height rasters from Role 2 (Scripts 05–06), read by Role 3 (Scripts 08�
 
 - One file per input cutout; name = input name + `_chmv2`.
 - **Same grid as the input cutout** (same transform, width, height): pixel (r, c) of the prediction is pixel (r, c) of the image.
-- Model `facebook/dinov3-vitl16-chmv2-dpt-head`, zero-shot; 512 × 512 px chips, 50 % overlap, Hann blending, float16.
+- Model `facebook/dinov3-vitl16-chmv2-dpt-head`, zero-shot; 512 × 512 px chips, 50 % overlap, Hann blending, bfloat16 (float16 overflows in this model: inf outputs).
 - Tags: `source_file`, `model`, `chip_size_px`, `chip_overlap`, `blend_window`, `bands_rgb`, `stretch`, `input_gsd_m`, `summary`.
 
 ### 7.3 Meta/WRI published map — `static_wri_chmv2_<area>.tif` (Script 06)
@@ -275,7 +275,7 @@ pip install -r requirements.txt pytest
 huggingface-cli login        # only for Script 05 with the real model; accept the gated licence first
 ```
 
-Script 05 with the real model needs an NVIDIA GPU (fp16, ~4–6 GB VRAM) or Colab; everything else runs anywhere.
+Script 05 with the real model needs an NVIDIA GPU with bfloat16 support (RTX 30xx or newer, ~4–6 GB VRAM; otherwise float32) or Colab; everything else runs anywhere.
 
 ### 10.0 Script 04 — PICF radiometric matching
 

@@ -237,7 +237,7 @@ class DummyBrightnessModel:
 class CHMv2Model:
     """Thin wrapper around the Hugging Face CHMv2 checkpoint."""
 
-    def __init__(self, hf_id: str, dtype: str = "float16", device: str | None = None):
+    def __init__(self, hf_id: str, dtype: str = "bfloat16", device: str | None = None):
         import torch
         from transformers import AutoImageProcessor, AutoModelForDepthEstimation
 
@@ -250,8 +250,18 @@ class CHMv2Model:
             else:
                 device = "cpu"
         torch_dtype = getattr(torch, dtype)
-        if device == "cpu" and torch_dtype == torch.float16:
-            LOG.warning("float16 is slow/unsupported on CPU, using float32")
+        if torch_dtype == torch.float16:
+            # DINOv3 has very large activations: in float16 they overflow and CHMv2
+            # returns inf / heights in the thousands of metres (checked on an RTX 3060 Ti).
+            LOG.warning("float16 overflows in CHMv2 (inf outputs); using bfloat16 instead")
+            torch_dtype = torch.bfloat16
+        if torch_dtype == torch.bfloat16 and not (
+            (device == "cuda" and torch.cuda.is_bf16_supported()) or device == "cpu"
+        ):
+            LOG.warning("bfloat16 not supported on %s, using float32", device)
+            torch_dtype = torch.float32
+        if device == "cpu" and torch_dtype != torch.float32:
+            LOG.warning("reduced precision is slow on CPU, using float32")
             torch_dtype = torch.float32
         self.device, self.dtype, self.name = device, torch_dtype, hf_id
 
@@ -415,7 +425,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--overwrite", action="store_true")
     p.add_argument("--dummy", action="store_true", help="use the brightness dummy model (no GPU/HF needed)")
     p.add_argument("--device", help="cuda / mps / cpu (default: auto)")
-    p.add_argument("--dtype", help="float16 / float32 (default: config model.dtype)")
+    p.add_argument("--dtype", help="bfloat16 / float32 (default: config model.dtype; float16 is not usable)")
     p.add_argument("--batch-size", type=int, default=4)
     p.add_argument("--chip", type=int, help="chip size px (default: config)")
     p.add_argument("--overlap", type=float, help="chip overlap 0-1 (default: config)")
@@ -457,7 +467,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.suffix = "_dummy"
     else:
         model = CHMv2Model(mcfg.get("hf_id", "facebook/dinov3-vitl16-chmv2-dpt-head"),
-                           dtype=args.dtype or mcfg.get("dtype", "float16"), device=args.device)
+                           dtype=args.dtype or mcfg.get("dtype", "bfloat16"), device=args.device)
 
     failed = 0
     for f in files:
