@@ -208,6 +208,7 @@ Role 1 AOIs confirmed; Role 3 please confirm or correct Role 3 vector schemas. A
 | `zone2_canopy_spillover.geojson` | Role 3 | buildings/roads 0–15 m from vegetation | `type` (`building` / `road`) |
 | `grozavesti_crowns.geojson` | Role 3 | the 661 delineated tree crowns | `crown_id` (unique integer) |
 | `picf_roofs.geojson` | Roles 1 + 2 together (plan, Week 2) | 20–30 (target 25) PICF roofs in the East overlap, see §8.1 | `roof_id` (unique integer), `material` (`concrete` / `asphalt` / `other`) |
+| `east_trees_aoi.geojson` | Role 2 (chosen Dec 2026) | tree areas for the off-nadir test (RQ1) in the East overlap: parks, an island and the Theodor Pallady street-tree corridor | `area_id` (E01…), `name`, `site_type`, `area_ha`, `reasoning` |
 
 The three AOI paths are in the config and read automatically by Script 06.
 

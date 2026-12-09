@@ -1,4 +1,5 @@
 torch
+torchvision            # needed by CHMv2's image processor; install the same CUDA build as torch
 transformers>=5.10
 huggingface_hub
 numpy
