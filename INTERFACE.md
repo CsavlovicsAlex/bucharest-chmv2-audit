@@ -71,7 +71,7 @@ predictions/ kompsat_east_20220719_0p60m_picf_chmv2.tif   Role 2, Script 05
 | 04 `picf_radiometric_match` | Role 2 | East cutouts + cloud masks, `vectors/picf_roofs.geojson` | `processed/*_picf.tif`, `processed/*_raw8.tif` |
 | 05 `chmv2_sliding_inference` | Role 2 | cutouts (`*_picf.tif` for East), cloud masks | `predictions/*_chmv2.tif` |
 | 06 `fetch_static_wri_chmv2` | Role 2 | AOIs or cutouts (for the grid), internet | `predictions/static_wri_chmv2_*.tif`, cache in `raw/wri_chmv2/` |
-| 07 `build_stratified_controls` | Role 3 | AOIs, VHR cutouts (NIR), Sentinel-2, OSM | `vectors/` buildings, roads, Zone 1/2 |
+| 07 `build_stratified_controls` | Role 3 | building polygons, polygonal road surfaces, vegetation polygons and vegetation-reference coverage | source-specific building/road vectors, combined Zone 1/Zone 2/unknown controls, exclusion audit |
 | 08 `score_crowns_and_controls` | Role 3 | `predictions/`, `vectors/` | statistics tables |
 | 09 `generate_paper_figures` | Role 3 | tables, predictions | `figures/` |
 
@@ -176,20 +176,28 @@ Canopy-height rasters from Role 2 (Scripts 05–06), read by Role 3 (Scripts 08�
 
 ## 8. `data/vectors/`
 
-**[PROPOSED]** — Roles 1 and 3 please confirm or correct. All files: GeoJSON, EPSG:32635, polygons.
+**[PROPOSED]** — Roles 1 and 3 please confirm or correct. The Role 3 export rows below document the current Script 07 contract. Vector outputs use GeoJSON in EPSG:32635.
 
 | File | Producer | Content | Required attributes |
 |------|----------|---------|---------------------|
 | `east_overlap_aoi.geojson` | Role 1 | 1 polygon: overlap of the 2021 and 2022 East tiles | — |
 | `grozavesti_park_aoi.geojson` | Role 1 | 1 polygon: Parcul Grozăvești study area | — |
-| `osm_buildings_east.geojson` | Role 3 | OSM + Global Building Atlas footprints in the East AOI | `source` (`osm` / `gba`) |
-| `osm_roads_east.geojson` | Role 3 | road centrelines buffered to polygons | `highway` (OSM road type) |
-| `zone1_pure_builtup.geojson` | Role 3 | buildings/roads > 15 m from vegetation | `type` (`building` / `road`) |
-| `zone2_canopy_spillover.geojson` | Role 3 | buildings/roads 0–15 m from vegetation | `type` (`building` / `road`) |
+| `<source>_buildings_east.geojson` | Role 3 | polygonal building footprints for one validated source label; e.g. OSM → `osm_buildings_east.geojson`, GBA → `gba_buildings_east.geojson`; repeated files with the same label may be combined | `source` (actual source label), `source_labels`, `source_id`, `type=building`, `zone`, `distance_m`, `coverage_status`; source attributes retained |
+| `<source>_roads_east.geojson` | Role 3 | polygonal road-surface geometries for one validated source label; e.g. OSM → `osm_roads_east.geojson` | `source` (actual source label), `source_labels`, `source_id`, `type=road`, `zone`, `distance_m`, `coverage_status`; `highway` and other source attributes retained when present |
+| `zone1_pure_builtup.geojson` | Role 3 | combined eligible building/road surfaces strictly more than 15 m from mapped vegetation | `source` (actual label, or `multiple` for a deduplicated cross-source geometry), `source_labels`, available `source_id`, `type` (`building` / `road`), `zone`, `distance_m`, `coverage_status` |
+| `zone2_canopy_spillover.geojson` | Role 3 | combined eligible building/road surfaces from 0 through 15 m from mapped vegetation, inclusive | `source` (actual label, or `multiple` for a deduplicated cross-source geometry), `source_labels`, available `source_id`, `type` (`building` / `road`), `zone`, `distance_m`, `coverage_status` |
+| `unknown_controls.geojson` | Role 3 | building/road surfaces without sufficient vegetation-reference coverage for Zone 1/Zone 2 assignment | same provenance and status properties as the combined zones; `distance_m` may be null |
+| `unknown_and_excluded_controls.csv` | Role 3 | audit of unknown and excluded source features | `source_id`, `source_type`, `zone`, `distance_m`, `coverage_status`, `reason` |
 | `grozavesti_crowns.geojson` | Role 3 | the 661 delineated tree crowns | `crown_id` (unique integer) |
 | `picf_roofs.geojson` | Roles 1 + 2 together (plan, Week 2) | 20–30 (target 25) PICF roofs in the East overlap, see §8.1 | `roof_id` (unique integer), `material` (`concrete` / `asphalt` / `other`) |
 
 The two AOI paths are in the config and read automatically by Script 06.
+
+Script 07 requires a source label in `SOURCE=PATH` for each building or road input. Labels are lowercase filename-safe slugs of at most 48 characters, starting with a letter and containing only letters, digits, `_` or `-`. Exports are named `<source>_buildings_east.geojson` or `<source>_roads_east.geojson`. Different providers are never combined into a file named for only one provider. Exact duplicate surfaces are retained once in combined strata with `source=multiple`, comma-delimited `source_labels`, and `duplicate_source_provenance` containing source IDs and attributes. A source-specific export retains the matching source label and source feature records. If an ID field is supplied, its original value remains in the source properties and the derived `source_id` is source-qualified; without one, Script 07 uses the input row position. Its additional geometry diagnostics are `geometry_repair` and `excluded_components`; a `duplicate_source_provenance` JSON array is written when deduplication combines source records.
+
+Road inputs must be actual polygonal road surfaces. Script 07 does not buffer road centrelines. Centreline buffering requires an explicitly agreed road-width rule; until a width or polygonal surface source is agreed, road-surface classification is unavailable. The `highway` attribute is preserved when present, as are other source properties.
+
+Distance is measured in metres in EPSG:32635. Zone 1 is strictly `distance_m > 15`; Zone 2 is `0 <= distance_m <= 15`. Classification remains `zone=unknown` when the vegetation reference is not asserted complete, a vegetation distance cannot be computed, or the coverage polygon does not cover the feature and its 15 m neighborhood. `coverage_status` records the run-level completeness assertion: the CLI writes `unverified` unless `--coverage-complete` is explicitly supplied and the vegetation layer contains usable polygons; then it writes `verified_present`. An empty vegetation layer stays `unverified`, and a feature may still have `zone=unknown` with `coverage_status=verified_present` when its local coverage polygon is insufficient. Script 08 excludes UNKNOWN/unsupported zones from control summaries. The flag records an operator assertion and does not prove complete vegetation mapping or physically vegetation-free controls.
 
 ### 8.1 PICF roofs
 
