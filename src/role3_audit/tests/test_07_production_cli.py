@@ -29,7 +29,7 @@ def test_cli_writes_zones_and_keeps_roads_empty_without_surface_input(tmp_path):
     osm_buildings = gpd.read_file(out / "osm_buildings_east.geojson")
     zone1 = gpd.read_file(out / "zone1_pure_builtup.geojson")
     zone2 = gpd.read_file(out / "zone2_canopy_spillover.geojson")
-    assert len(zone1) == 1 and zone1.iloc[0]["source_id"] == "osm:far"
+    assert len(zone1) == 1 and zone1.iloc[0]["source_id"] == controls.feature_identity("osm", "building", buildings, "far", 1)
     assert len(zone2) == 1 and zone2.iloc[0]["distance_m"] == 15.0
     assert set(osm_buildings["source"]) == {"osm"}
     assert set(osm_buildings["source_labels"]) == {"osm"}

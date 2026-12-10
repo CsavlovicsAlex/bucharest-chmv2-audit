@@ -54,7 +54,7 @@ def test_osm_only_uses_source_specific_filename_and_attributes(tmp_path):
     assert len(frame) == 1
     assert frame.iloc[0]["source"] == "osm"
     assert frame.iloc[0]["source_labels"] == "osm"
-    assert frame.iloc[0]["source_id"] == "osm:o-1"
+    assert frame.iloc[0]["source_id"] == controls.feature_identity("osm", "building", path, "o-1", 0)
     assert frame.iloc[0]["osm_name"] == "market"
     assert not (tmp_path / "out/gba_buildings_east.geojson").exists()
 
@@ -66,7 +66,7 @@ def test_gba_only_uses_gba_filename_and_does_not_default_to_osm(tmp_path):
     frame = gpd.read_file(tmp_path / "out/gba_buildings_east.geojson")
     assert len(frame) == 1
     assert frame.iloc[0]["source"] == "gba"
-    assert frame.iloc[0]["source_id"] == "gba:g-1"
+    assert frame.iloc[0]["source_id"] == controls.feature_identity("gba", "building", path, "g-1", 0)
     assert frame.iloc[0]["gba_ref"] == "block-7"
     assert not (tmp_path / "out/osm_buildings_east.geojson").exists()
 
@@ -82,8 +82,8 @@ def test_osm_and_gba_are_exported_separately_and_zones_keep_attributes(tmp_path)
     assert set(osm_frame.source) == {"osm"}
     assert set(gba_frame.source) == {"gba"}
     assert not osm_frame.source_id.str.startswith("gba:").any()
-    assert set(osm_frame.source_id) == {"osm:o-near"}
-    assert set(gba_frame.source_id) == {"gba:g-far"}
+    assert set(osm_frame.source_id) == {controls.feature_identity("osm", "building", osm, "o-near", 0)}
+    assert set(gba_frame.source_id) == {controls.feature_identity("gba", "building", gba, "g-far", 0)}
 
     zone1 = gpd.read_file(tmp_path / "out/zone1_pure_builtup.geojson")
     zone2 = gpd.read_file(tmp_path / "out/zone2_canopy_spillover.geojson")
@@ -110,7 +110,7 @@ def test_exact_cross_source_duplicate_keeps_each_source_export_and_combined_prov
     assert row.source == "multiple"
     assert row.source_labels == "gba,osm"
     provenance = as_json_property(row.duplicate_source_provenance)
-    assert {item["source_id"] for item in provenance} == {"osm:o-1", "gba:g-1"}
+    assert {item["source_id"] for item in provenance} == {controls.feature_identity("osm", "building", osm, "o-1", 0), controls.feature_identity("gba", "building", gba, "g-1", 0)}
     assert {item["attributes"].get("osm_attr") for item in provenance} == {"left", None}
     assert {item["attributes"].get("gba_attr") for item in provenance} == {"right", None}
 
@@ -122,7 +122,7 @@ def test_same_source_files_combine_in_stable_path_order(tmp_path):
                            [box(30, 0, 31, 1)])
     assert run(tmp_path, [("osm", second), ("osm", first)]) == 0
     frame = gpd.read_file(tmp_path / "out/osm_buildings_east.geojson")
-    assert list(frame.source_id) == ["osm:a", "osm:b"]
+    assert list(frame.source_id) == [controls.feature_identity("osm", "building", first, "a", 0), controls.feature_identity("osm", "building", second, "b", 0)]
     assert list(frame.tag) == ["A", "B"]
 
 
@@ -135,9 +135,9 @@ def test_same_source_duplicate_surfaces_are_deduplicated_with_all_ids(tmp_path):
     frame = gpd.read_file(tmp_path / "out/osm_buildings_east.geojson")
     assert len(frame) == 1
     assert frame.iloc[0].source == "osm"
-    assert frame.iloc[0].source_id == "osm:a|osm:b"
+    assert frame.iloc[0].source_id == "|".join([controls.feature_identity("osm", "building", first, "a", 0), controls.feature_identity("osm", "building", second, "b", 0)])
     provenance = as_json_property(frame.iloc[0].duplicate_source_provenance)
-    assert {item["source_id"] for item in provenance} == {"osm:a", "osm:b"}
+    assert {item["source_id"] for item in provenance} == {controls.feature_identity("osm", "building", first, "a", 0), controls.feature_identity("osm", "building", second, "b", 0)}
 
 
 def test_source_labels_reject_path_traversal_case_aliases_and_missing_label(tmp_path):
@@ -172,6 +172,6 @@ def test_road_exports_use_the_actual_source_label(tmp_path):
     roads = gpd.read_file(tmp_path / "out/other_roads_roads_east.geojson")
     assert len(roads) == 1
     assert roads.iloc[0].source == "other_roads"
-    assert roads.iloc[0].source_id == "other_roads:r1"
+    assert roads.iloc[0].source_id == controls.feature_identity("other_roads", "road", road, "r1", 0)
     assert roads.iloc[0].road_type == "primary"
     assert not (tmp_path / "out/osm_roads_east.geojson").exists()

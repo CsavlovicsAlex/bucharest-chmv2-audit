@@ -116,3 +116,19 @@ def test_all_nodata_and_missing_height_units_fail(tmp_path):
         dst.write(np.ones((2, 2), dtype=np.float32), 1); dst.set_band_description(1, "canopy_height_m")
     with pytest.raises(ValueError, match="units are absent"):
         score.score_layer(vector, no_units, id_field="crown_id", output_path=tmp_path / "out.csv")
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_nonfinite_prediction_rejected_not_silently_masked(tmp_path, bad):
+    p = tmp_path / "p.tif"; raster(p, np.array([[0, bad], [1, 2]]))
+    vector = tmp_path / "c.geojson"
+    gpd.GeoDataFrame({"crown_id": [1]}, geometry=[box(500000, 4919998, 500002, 4920000)], crs=32635).to_file(vector)
+    with pytest.raises(ValueError, match="nonfinite"):
+        score.score_layer(vector, p, id_field="crown_id", output_path=tmp_path / "out.csv")
+
+
+def test_scoring_output_requires_overwrite(tmp_path):
+    out = tmp_path / "out"; out.mkdir(); (out / "existing.csv").write_text("preserve")
+    with pytest.raises(FileExistsError):
+        score.main(["--predictions", str(tmp_path / "p.tif"), "--output-dir", str(out)])
+    assert (out / "existing.csv").read_text() == "preserve"

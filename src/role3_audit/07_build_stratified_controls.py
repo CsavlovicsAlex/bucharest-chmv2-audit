@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import logging
 import os
@@ -20,7 +21,7 @@ from typing import Any, Iterable, Sequence
 import geopandas as gpd
 from pyproj import CRS
 import yaml
-from shapely import make_valid
+from shapely import make_valid, STRtree
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 from shapely.errors import GEOSException
@@ -40,6 +41,16 @@ def validate_source_label(label: str) -> str:
             f"got {label!r}"
         )
     return label
+
+
+def feature_identity(source: str, kind: str, path: Path, original: object, position: int) -> str:
+    """Namespace source identity by category, canonical file and original row.
+
+    Absolute file identity is explicit: moving a source changes its namespace.
+    Row position disambiguates repeated source IDs without losing provenance.
+    """
+    file_key = hashlib.sha256(str(path.resolve()).encode()).hexdigest()
+    return f"{source}:{kind}:{file_key}:{original}:{position}"
 
 
 class ControlZone(str, Enum):
@@ -342,8 +353,9 @@ def distances_to_vegetation(
         return [None for _ in built_up]
     try:
         polygonal_built = [extract_polygonal_components(item.geometry)[0] for item in built_up]
-        vegetation_union = unary_union(valid_vegetation)
-        return [float(geom.distance(vegetation_union)) if geom is not None else None for geom in polygonal_built]
+        tree = STRtree(valid_vegetation)
+        return [float(geom.distance(valid_vegetation[tree.nearest(geom)])) if geom is not None else None
+                for geom in polygonal_built]
     except (TypeError, ValueError, GEOSException) as exc:
         raise ValueError(f"Could not calculate distances to vegetation: {exc}") from exc
 
@@ -435,7 +447,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help="actual road-surface polygon source; centerlines are excluded, never buffered")
     parser.add_argument("--vegetation", type=Path, help="mapped vegetation polygons; classification threshold/source must be externally validated")
     parser.add_argument("--vegetation-coverage", type=Path, help="polygon delineating spatial support of the vegetation reference")
-    parser.add_argument("--vectors-dir", type=Path, default=Path(os.environ.get("ROLE3_VECTORS_DIR", REPO_ROOT / "vectors")),
+    parser.add_argument("--vectors-dir", type=Path, default=None,
                         help="base directory for relative vector input paths")
     parser.add_argument("--processed-dir", type=Path, default=Path(os.environ.get("ROLE3_PROCESSED_DIR", REPO_ROOT / "processed")),
                         help="base directory for relative processed raster inputs")
@@ -454,6 +466,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.coverage_complete and not args.vegetation_coverage:
         parser.error("--coverage-complete requires --vegetation-coverage")
     configured_vectors = Path(config.get("paths", {}).get("vectors", "data/vectors"))
+    args.vectors_dir = args.vectors_dir or Path(os.environ.get("ROLE3_VECTORS_DIR", configured_vectors))
+    if not args.vectors_dir.is_absolute():
+        args.vectors_dir = REPO_ROOT / args.vectors_dir
     out = args.output_dir or (REPO_ROOT / configured_vectors / "role3")
     out.mkdir(parents=True, exist_ok=True)
     target_crs = config["crs"]
@@ -486,7 +501,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     output_names = ([f"{source}_buildings_east.geojson" for source in building_sources]
                     + [f"{source}_roads_east.geojson" for source in road_sources]
                     + ["zone1_pure_builtup.geojson", "zone2_canopy_spillover.geojson",
-                       "unknown_controls.geojson", "unknown_and_excluded_controls.csv"])
+                       "unknown_controls.geojson", "unknown_and_excluded_controls.csv", "geometry_diagnostics.json"])
     if len(output_names) != len(set(output_names)):
         raise ValueError("Source labels produce colliding output filenames")
     if not args.overwrite and any((out / name).exists() for name in output_names):
@@ -500,7 +515,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise ValueError(f"Requested ID field {args.id_field!r} is absent from {path}; fields={list(frame.columns)}")
         id_field = args.id_field if args.id_field in frame.columns else None
         records = [SourceGeometry(
-            source_id=f"{source}:{row[id_field] if id_field else position}",
+            source_id=feature_identity(source, kind, path, row[id_field] if id_field else position, position),
             source_type=kind, geometry=row.geometry)
             for position, (_, row) in enumerate(frame.iterrows())]
         repaired, repair_report = repair_geometries(records)
@@ -517,15 +532,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                                          "coverage_status": "not_assessed", "reason": reason})
         LOG.info("%s %s: %d features, %d repaired, %d discarded", source, path,
                  repair_report.input_count, repair_report.repaired_count, repair_report.discarded_count)
-        return frame, projected, repair_details
+        return frame, {str(g.source_id): g for g in projected}, repair_details
 
     built_records: list[SourceGeometry] = []
     built_attrs: dict[str, dict[str, Any]] = {}
     for source, path in building_inputs:
         frame, projected, repair_details = read_projected(path, source, "building")
         for position, (idx, row) in enumerate(frame.iterrows()):
-            source_id = f"{source}:{row[args.id_field] if args.id_field in frame.columns else position}"
-            rec = next((g for g in projected if str(g.source_id) == source_id), None)
+            source_id = feature_identity(source, "building", path, row[args.id_field] if args.id_field in frame.columns else position, position)
+            rec = projected.get(source_id)
             if rec is not None:
                 if source_id in built_attrs:
                     raise ValueError(f"Duplicate source feature ID {source_id!r}; retain a unique inspected source ID")
@@ -534,6 +549,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 source_attributes["_role3_geometry_repair"] = repair_details.get(source_id, "unchanged")
                 source_attributes["_source_provenance"] = [{
                     "source": source, "source_id": source_id,
+                    "source_file": str(path.resolve()), "source_row": position,
+                    "original_source_id": row[args.id_field] if args.id_field in frame.columns else None,
                     "attributes": {k: v for k, v in source_attributes.items() if not k.startswith("_")},
                     "geometry_repair": source_attributes["_role3_geometry_repair"],
                 }]
@@ -541,8 +558,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     for source, path in road_inputs:
         frame, projected, repair_details = read_projected(path, source, "road")
         for position, (idx, row) in enumerate(frame.iterrows()):
-            source_id = f"{source}:{row[args.id_field] if args.id_field in frame.columns else position}"
-            rec = next((g for g in projected if str(g.source_id) == source_id), None)
+            source_id = feature_identity(source, "road", path, row[args.id_field] if args.id_field in frame.columns else position, position)
+            rec = projected.get(source_id)
             if rec is not None:
                 if source_id in built_attrs:
                     raise ValueError(f"Duplicate source feature ID {source_id!r}; retain a unique inspected source ID")
@@ -551,6 +568,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 source_attributes["_role3_geometry_repair"] = repair_details.get(source_id, "unchanged")
                 source_attributes["_source_provenance"] = [{
                     "source": source, "source_id": source_id,
+                    "source_file": str(path.resolve()), "source_row": position,
+                    "original_source_id": row[args.id_field] if args.id_field in frame.columns else None,
                     "attributes": {k: v for k, v in source_attributes.items() if not k.startswith("_")},
                     "geometry_repair": source_attributes["_role3_geometry_repair"],
                 }]
@@ -598,16 +617,38 @@ def main(argv: Sequence[str] | None = None) -> int:
     veg_polygons = [geom for geom in veg_polygons if geom is not None]
     if args.coverage_complete and not veg_polygons:
         LOG.warning("Vegetation input has no usable polygon features; keeping coverage unverified and controls UNKNOWN")
+    vegetation_loss = veg_report.discarded_count > 0 or len(veg_polygons) != len(veg_projected) or any(
+        extract_polygonal_components(item.geometry)[1] for item in veg_projected)
     coverage_geom = None
+    coverage_loss = False
     if args.vegetation_coverage:
         coverage_path = args.vegetation_coverage if args.vegetation_coverage.is_absolute() else args.vectors_dir / args.vegetation_coverage
         cov = gpd.read_file(coverage_path)
         if cov.crs is None:
             raise ValueError(f"Vegetation coverage vector has no CRS: {coverage_path}")
-        coverage_geom = unary_union([g for g in cov.to_crs(target_crs).geometry if g is not None and not g.is_empty])
+        cov_records, cov_report = repair_geometries([
+            SourceGeometry(i, "coverage", row.geometry) for i, (_, row) in enumerate(cov.iterrows())])
+        cov_projected = reproject_geometries(cov_records, cov.crs.to_string(), target_crs)
+        cov_parts = [extract_polygonal_components(item.geometry) for item in cov_projected]
+        coverage_loss = cov_report.discarded_count > 0 or any(g is None or excluded for g, excluded in cov_parts)
+        coverage_geom = unary_union([g for g, _ in cov_parts if g is not None])
+        LOG.info("Coverage: %d inputs, %d repaired, %d discarded; trusted=%s",
+                 cov_report.input_count, cov_report.repaired_count, cov_report.discarded_count, not coverage_loss)
+    if vegetation_loss or coverage_loss:
+        LOG.warning("Vegetation/coverage geometry loss: globally downgrading coverage to unverified")
     completeness = (VegetationCoverageStatus.VERIFIED_PRESENT
-                    if args.coverage_complete and veg_polygons
+                    if args.coverage_complete and veg_polygons and not vegetation_loss and not coverage_loss
                     else VegetationCoverageStatus.UNVERIFIED)
+    diagnostics = {"vegetation": {"input_count": veg_report.input_count,
+        "repaired_count": veg_report.repaired_count, "discarded_count": veg_report.discarded_count,
+        "polygon_count": len(veg_polygons), "geometry_loss": vegetation_loss},
+        "coverage": {"geometry_loss": coverage_loss}, "coverage_status": completeness.value,
+        "vegetation_file": str(vegetation_path.resolve()),
+        "coverage_file": str(coverage_path.resolve()) if args.vegetation_coverage else None}
+    if args.vegetation_coverage:
+        diagnostics["coverage"].update(input_count=cov_report.input_count,
+            repaired_count=cov_report.repaired_count, discarded_count=cov_report.discarded_count)
+    (out / "geometry_diagnostics.json").write_text(json.dumps(diagnostics, indent=2))
     classified = classify_built_up(built_records, veg_polygons, float(config["controls"]["vegetation_buffer_m"]),
         coverage_status=completeness, analysis_crs=target_crs, geometry_crs=target_crs,
         coverage_geometry=coverage_geom)
@@ -649,6 +690,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                           "source_id": entry["source_id"] if entry is not None else str(item.source_id),
                           "source": entry["source"] if entry is not None else (labels[0] if len(labels) == 1 else "multiple"),
                           "source_labels": ",".join(output_labels),
+                          "source_file": entry.get("source_file") if entry else (entries[0].get("source_file") if len(entries) == 1 else None),
+                          "source_row": entry.get("source_row") if entry else (entries[0].get("source_row") if len(entries) == 1 else None),
+                          "original_source_id": entry.get("original_source_id") if entry else (entries[0].get("original_source_id") if len(entries) == 1 else None),
                           "type": item.source_type, "zone": item.zone.value,
                           "distance_m": item.distance_m, "coverage_status": item.coverage_status.value,
                           "geometry_repair": (entry["geometry_repair"] if entry is not None else
@@ -692,6 +736,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     reason = "no_polygonal_surface;road_width_required_if_centerline"
                 elif item.distance_m is None:
                     reason = "unknown_distance_or_no_usable_vegetation_geometry"
+                elif vegetation_loss or coverage_loss:
+                    reason = "vegetation_or_coverage_geometry_loss"
                 elif not args.coverage_complete:
                     reason = "vegetation_reference_completeness_not_asserted"
                 elif coverage_geom is None or not coverage_geom.covers(surface.buffer(float(config["controls"]["vegetation_buffer_m"]))):

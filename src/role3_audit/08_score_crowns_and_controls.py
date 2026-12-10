@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -22,10 +23,20 @@ from rasterio.windows import Window, from_bounds
 
 LOG = logging.getLogger("role3_score")
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_VECTORS = ROOT / "vectors"
 DEFAULT_PREDICTIONS = ROOT / "data" / "predictions"
 DEFAULT_OUTPUT = ROOT / "reports" / "role3" / "scoring"
 DEFAULT_CONFIG = ROOT / "config" / "paths_and_constants.yaml"
+
+
+FEATURE_FIELDS = ["feature_id", "prediction_id", "prediction_path", "layer_kind", "sensor", "scene",
+    "resolution_m", "geometry_valid", "exclusion_reason", "coverage_status", "zone",
+    "total_pixel_count", "in_raster_pixel_count", "valid_pixel_count", "valid_pixel_fraction",
+    "mean_m", "median_m", "std_m", "p95_m", "max_m"]
+
+
+def feature_fields(thresholds: Sequence[float]) -> list[str]:
+    """Stable feature-table schema, including zero-row outputs."""
+    return FEATURE_FIELDS + [f"fraction_above_{t:g}m" for t in thresholds]
 
 
 def load_config(path: Path = DEFAULT_CONFIG) -> dict:
@@ -152,6 +163,8 @@ def score_layer(vector_path: Path, raster_path: Path, *, id_field: str,
         for _, window in ds.block_windows(1):
             block = ds.read(1, window=window, masked=False)
             valid = ds.read_masks(1, window=window) > 0
+            if np.any(~np.isfinite(block)):
+                raise ValueError(f"Prediction contains nonfinite values: {raster_path}")
             valid &= np.isfinite(block)
             valid &= block != ds.nodata
             valid_pixels += int(valid.sum())
@@ -197,13 +210,15 @@ def score_layer(vector_path: Path, raster_path: Path, *, id_field: str,
         finally:
             if cloud is not None:
                 cloud.close()
-    _write_csv(output_path, rows)
+    _write_csv(output_path, rows, feature_fields(thresholds))
     return rows
 
 
 def _write_csv(path: Path, rows: list[dict], fieldnames: Sequence[str] | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fields = list(fieldnames) if fieldnames is not None else list(dict.fromkeys(k for row in rows for k in row))
+    if not fields:
+        fields = feature_fields([1.0, 2.0])
     with path.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
@@ -262,7 +277,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--crowns", type=Path, help="crown vector with crown_id")
-    parser.add_argument("--controls", type=Path, help="control vector with zone and coverage_status")
+    parser.add_argument("--controls", type=Path, nargs="+", help="eligible Zone 1 and Zone 2 layers; unknown controls excluded")
+    parser.add_argument("--overwrite", action="store_true", help="replace existing derived scoring outputs")
     parser.add_argument("--predictions", type=Path, nargs="*", help="prediction rasters; defaults to discovered *chmv2*.tif")
     parser.add_argument("--cloud-mask", type=Path, help="explicit aligned cloud mask (1=exclude)")
     parser.add_argument("--cloud-mask-already-applied", action="store_true",
@@ -278,6 +294,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not predictions:
         LOG.error("No prediction rasters provided or found under %s", prediction_dir)
         return 2
+    if len({p.stem for p in predictions}) != len(predictions):
+        raise ValueError("Prediction stems must be unique to prevent output collisions")
+    if args.output_dir.exists() and any(args.output_dir.iterdir()) and not args.overwrite:
+        raise FileExistsError(f"Scoring output directory is nonempty: {args.output_dir}; pass --overwrite")
+    if len({p.resolve() for p in args.controls or []}) != len(args.controls or []):
+        raise ValueError("Repeated controls input would duplicate scientific observations")
     all_rows = []
     for raster in predictions:
         if not raster.is_file():
@@ -287,11 +309,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             all_rows.extend(score_layer(args.crowns, raster, id_field="crown_id",
                 output_path=args.output_dir / f"crowns_{raster.stem}.csv", cloud_mask_path=None if args.cloud_mask_already_applied else args.cloud_mask,
                 thresholds=thresholds, layer_kind="crown", expected_crs=config.get("crs")))
-        if args.controls:
-            all_rows.extend(score_layer(args.controls, raster, id_field="source_id",
-                output_path=args.output_dir / f"controls_{raster.stem}.csv", cloud_mask_path=None if args.cloud_mask_already_applied else args.cloud_mask,
+        for control in args.controls or []:
+            identity = hashlib.sha256(str(control.resolve()).encode()).hexdigest()[:16]
+            all_rows.extend(score_layer(control, raster, id_field="source_id",
+                output_path=args.output_dir / f"controls_{control.stem}_{identity}_{raster.stem}.csv", cloud_mask_path=None if args.cloud_mask_already_applied else args.cloud_mask,
                 thresholds=thresholds, layer_kind="control", expected_crs=config.get("crs")))
-    _write_csv(args.output_dir / "all_feature_statistics.csv", all_rows)
+    _write_csv(args.output_dir / "all_feature_statistics.csv", all_rows, feature_fields(thresholds))
     _write_csv(args.output_dir / "paired_crown_disagreement.csv", paired_crowns(all_rows),
         ["crown_id", "prediction_a", "prediction_b", "paired_count", "sensor_a", "sensor_b",
          "scene_a", "scene_b", "resolution_a_m", "resolution_b_m", "valid_pixel_fraction_a",
@@ -302,7 +325,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"fraction_valid_pixels_above_{threshold:g}m" for threshold in thresholds]
     _write_csv(args.output_dir / "control_threshold_summary.csv", control_threshold_summary(all_rows, thresholds), control_fields)
     provenance = {"predictions": [str(p.resolve()) for p in predictions], "crowns": str(args.crowns.resolve()) if args.crowns else None,
-                  "controls": str(args.controls.resolve()) if args.controls else None,
+                  "controls": [str(p.resolve()) for p in args.controls or []],
                   "thresholds_m": thresholds,
                   "cloud_mask_path": str(args.cloud_mask.resolve()) if args.cloud_mask and not args.cloud_mask_already_applied else None,
                   "cloud_mask_already_applied": bool(args.cloud_mask_already_applied),

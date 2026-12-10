@@ -35,7 +35,10 @@ def generate(input_dir: Path, output_dir: Path) -> list[dict]:
         LOG.warning("Script 08 table missing; omitting data figures: %s", stats_path)
         table = pd.DataFrame()
     else:
-        table = pd.read_csv(stats_path)
+        try:
+            table = pd.read_csv(stats_path)
+        except pd.errors.EmptyDataError:
+            table = pd.DataFrame()
     if table.empty:
         LOG.warning("Scoring table is empty; no plots are scientifically supported")
     else:
@@ -112,10 +115,15 @@ def generate(input_dir: Path, output_dir: Path) -> list[dict]:
         if not controls.empty and "zone" in controls:
             fig, ax = plt.subplots(figsize=(7, 5))
             vals, labels = [], []
-            for zone in ("zone1", "zone2"):
-                values = controls.loc[controls["zone"].astype(str).str.casefold().str.contains(zone), "median_m"].dropna().to_numpy()
+            controls = controls[controls["zone"].isin(["zone1", "zone2"])]
+            if "exclusion_reason" in controls:
+                controls = controls[controls["exclusion_reason"].astype("string").fillna("") == ""]
+            if "coverage_status" in controls:
+                controls = controls[controls["coverage_status"].isin(["verified_present", "verified_complete", "complete"])]
+            for (prediction, zone), group in controls.groupby(["prediction_id", "zone"], sort=True):
+                values = group["median_m"].dropna().to_numpy()
                 if values.size:
-                    vals.append(values); labels.append(f"{zone} (n={values.size})")
+                    vals.append(values); labels.append(f"{prediction} / {zone} (n={values.size})")
             if vals:
                 ax.boxplot(vals, tick_labels=labels, showfliers=False)
                 ax.set_ylabel("Median predicted canopy height (m)")
@@ -125,7 +133,7 @@ def generate(input_dir: Path, output_dir: Path) -> list[dict]:
                 fig.savefig(output_dir / name, dpi=300)
                 plt.close(fig)
                 index.append(_index_row(name, "Summarize available control-zone predictions", str(stats_path),
-                    int(controls["feature_id"].nunique()), "Zone-stratified boxplots",
+                    sum(len(v) for v in vals), "Prediction × zone boxplots; counts are plotted rows",
                     "Zone 1 is a false-positive-style control only if independently confirmed as a true negative; Zone 2 is an edge/spillover stratum."))
     with (output_dir / "figure_index.csv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=["filename", "purpose", "input_tables", "sample_count", "method", "limitations"])

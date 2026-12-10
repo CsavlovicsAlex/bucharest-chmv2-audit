@@ -49,10 +49,14 @@ def test_synthetic_controls_scoring_to_figure(tmp_path):
             dtype="float32", crs=crs, transform=transform, nodata=-9999) as dst:
         dst.write(values, 1); dst.set_band_description(1, "canopy_height_m"); dst.update_tags(units="metres")
     table_dir = tmp_path / "tables"
-    table = scoring.score_layer(controls_path, prediction, id_field="source_id",
-        output_path=table_dir / "controls.csv", thresholds=[1.0, 2.0], layer_kind="control")
-    scoring._write_csv(table_dir / "all_feature_statistics.csv", table)
-    scoring._write_csv(table_dir / "paired_crown_disagreement.csv", [], ["crown_id", "prediction_a", "prediction_b"])
+    assert scoring.main(["--controls", str(output_vectors / "zone1_pure_builtup.geojson"),
+                         str(output_vectors / "zone2_canopy_spillover.geojson"),
+                         "--predictions", str(prediction), "--output-dir", str(table_dir)]) == 0
+    import pandas as pd
+    frame = pd.read_csv(table_dir / "all_feature_statistics.csv")
+    frame["exclusion_reason"] = frame["exclusion_reason"].astype("string").fillna("")
+    table = frame.to_dict("records")
+    assert len(list(table_dir.glob("controls_*.csv"))) == 2
     summary = scoring.control_threshold_summary(table, [1.0, 2.0])
     assert {row["zone"] for row in summary} == {"zone1", "zone2"}
     index = figures.generate(table_dir, tmp_path / "figures")
