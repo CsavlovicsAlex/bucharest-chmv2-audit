@@ -10,9 +10,9 @@ Paper: *Finer Pixels, Taller Trees: Input-Resolution Sensitivity of CHMv2 Canopy
 
 ## Why this project exists
 
-Airborne LiDAR (ALS) remains the most accurate source of urban canopy height (Dong et al., 2025), but city-wide, up-to-date ALS is costly and unevenly available, and Bucharest has no recent, openly available city-wide ALS. Cities in this position rely on satellite-based models such as **CHMv2** (DINOv3 ViT-L backbone + DPT head, [`facebook/dinov3-vitl16-chmv2-dpt-head`](https://huggingface.co/facebook/dinov3-vitl16-chmv2-dpt-head)). CHMv2 was developed on sub-metre Maxar imagery, but as an openly released model it can be applied to imagery from other sensors and resolutions.
+Airborne LiDAR (ALS) remains the most accurate source of urban canopy height (Dong et al., 2025), but ALS is unevenly available and episodic in time (Brandt et al., 2026). Cities without suitable ALS can instead turn to satellite-based models such as **CHMv2** (DINOv3 ViT-L backbone + DPT head, [`facebook/dinov3-vitl16-chmv2-dpt-head`](https://huggingface.co/facebook/dinov3-vitl16-chmv2-dpt-head)). CHMv2 was developed on sub-metre Maxar imagery, but as an openly released model it can be applied to imagery from other sensors and resolutions.
 
-Dong et al. evaluated static canopy-height maps against LiDAR. We ask a different question: **how do CHMv2 predictions for the same trees change when the input resolution or viewing geometry changes?**
+Dong et al. evaluated static canopy-height maps against LiDAR. We ask a different question: **how do CHMv2 predictions for the same trees change when the input resolution or viewing geometry changes?** We test this in Bucharest because that is where our multi-sensor satellite imagery was available.
 
 **Our approach:** we audit existing CHMv2 predictions under paired input representations and acquisitions over the same Bucharest trees, with explicit raster contracts, paired sampling units and rejection criteria. There is no independent height reference, so every result is **prediction sensitivity, never accuracy or tree growth**.
 

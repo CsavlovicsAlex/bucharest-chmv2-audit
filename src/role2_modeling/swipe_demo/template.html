@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>/*__LEAFLET_CSS__*/</style>
+<style>
+  :root { --panel: rgba(16,19,23,.88); --line: rgba(255,255,255,.14); --txt: #eef1f4; --mute: #9aa4ae; --acc: #ffd23f; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0e1114; font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--txt); }
+  #map { position: absolute; inset: 0; background: #1b1f24; }
+  .leaflet-image-layer { image-rendering: pixelated; }
+  .leaflet-container { font: inherit; }
+  .panel { position: absolute; z-index: 1000; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; backdrop-filter: blur(6px); }
+  #title { top: 14px; left: 50%; transform: translateX(-50%); padding: 8px 16px; text-align: center; pointer-events: none; }
+  #title h1 { margin: 0; font-size: 16px; font-weight: 650; letter-spacing: .2px; }
+  #title p { margin: 2px 0 0; color: var(--mute); font-size: 12px; }
+  .side { top: 74px; padding: 6px 12px; font-weight: 600; font-size: 14px; pointer-events: none; }
+  .side small { display: block; font-weight: 400; color: var(--mute); font-size: 11px; }
+  #sideL { left: 14px; } #sideR { right: 14px; text-align: right; }
+  #divider { position: absolute; top: 0; bottom: 0; width: 0; z-index: 900; border-left: 2px solid #fff; box-shadow: 0 0 6px rgba(0,0,0,.6); pointer-events: none; }
+  #handle { position: absolute; top: 50%; left: -19px; width: 36px; height: 36px; margin-top: -18px; border-radius: 50%; background: #fff; color: #111;
+            display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 700; cursor: ew-resize; pointer-events: auto; box-shadow: 0 2px 8px rgba(0,0,0,.5); user-select: none; touch-action: none; }
+  #ctrl { top: 130px; right: 14px; width: 236px; padding: 10px 12px; }
+  #ctrl h3 { margin: 10px 0 5px; font-size: 11px; font-weight: 600; color: var(--mute); text-transform: uppercase; letter-spacing: .6px; }
+  #ctrl h3:first-child { margin-top: 0; }
+  .seg { display: flex; gap: 4px; flex-wrap: wrap; }
+  .seg button, .btn { flex: 1; min-width: 0; padding: 5px 6px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--txt); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+  .seg button.on { background: var(--txt); color: #111; border-color: var(--txt); }
+  .btn:hover, .seg button:hover:not(.on) { background: rgba(255,255,255,.08); }
+  .btn.primary { background: var(--acc); color: #111; border-color: var(--acc); font-weight: 600; }
+  label.row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0; font-size: 12px; }
+  label.row input[type=range] { width: 110px; accent-color: var(--acc); }
+  label.row output { width: 42px; text-align: right; color: var(--mute); font-variant-numeric: tabular-nums; }
+  .zones { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+  .kbd { color: var(--mute); font-size: 10.5px; margin-top: 8px; line-height: 1.5; }
+  #legend { left: 14px; bottom: 44px; padding: 8px 12px; width: 250px; }
+  #legend .bar { height: 10px; border-radius: 3px; margin: 5px 0 3px; }
+  #legend .ticks { display: flex; justify-content: space-between; color: var(--mute); font-size: 11px; font-variant-numeric: tabular-nums; }
+  #legend .lt { font-size: 12px; font-weight: 600; }
+  #zcard { left: 14px; top: 130px; width: 250px; padding: 10px 12px; display: none; }
+  #zcard h2 { margin: 0 0 6px; font-size: 15px; } #zcard h2 span { font-size: 11px; color: var(--acc); font-weight: 500; margin-left: 6px; }
+  #zcard table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  #zcard td { padding: 2px 0; } #zcard td:last-child { text-align: right; font-weight: 600; }
+  #zcard .note { color: var(--mute); font-size: 11px; margin-top: 6px; }
+  #caption { left: 0; right: 0; bottom: 0; border-radius: 0; border-width: 1px 0 0; padding: 6px 14px; font-size: 11.5px; color: var(--mute); display: flex; justify-content: space-between; gap: 12px; }
+  #probe { position: absolute; z-index: 1100; pointer-events: none; padding: 5px 8px; font-size: 12px; border-radius: 6px; background: var(--panel); border: 1px solid var(--line); display: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #probe b { color: var(--acc); }
+  #synth { position: absolute; z-index: 950; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; font-size: 54px; font-weight: 800; color: rgba(255,60,60,.28); transform: rotate(-18deg); }
+  body.clean #ctrl, body.clean #probe { display: none !important; }
+  .leaflet-control-attribution { font-size: 10px; margin-bottom: 28px !important; }
+  .leaflet-bottom.leaflet-right .leaflet-control-zoom { margin-bottom: 40px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="divider"><div id="handle" title="Drag to compare">&#8249;&#8250;</div></div>
+<div id="title" class="panel"><h1 id="ttl"></h1><p id="sub"></p></div>
+<div id="sideL" class="panel side"></div>
+<div id="sideR" class="panel side"></div>
+<div id="zcard" class="panel"></div>
+
+<div id="ctrl" class="panel">
+  <h3>View</h3>
+  <div class="seg" id="segMode"><button data-v="swipe" class="on">Swipe</button><button data-v="diff">Difference</button></div>
+  <div id="raw8Box"><h3>2022 input radiometry</h3>
+    <div class="seg" id="segRad"><button data-v="right" class="on">PICF</button><button data-v="raw8">RAW8</button></div></div>
+  <h3>Layers</h3>
+  <div class="seg" id="segShow"><button data-v="heights" class="on">Heights</button><button data-v="img" id="imgBtn">Imagery only</button></div>
+  <label class="row">Hide below <input id="thr" type="range" min="0" max="5" step="0.25" value="1"><output id="thrO"></output></label>
+  <label class="row">Colour max <input id="cmax" type="range" min="10" max="45" step="1" value="30"><output id="cmaxO"></output></label>
+  <label class="row">Opacity <input id="opa" type="range" min="0.2" max="1" step="0.05" value="0.85"><output id="opaO"></output></label>
+  <h3>Basemap</h3>
+  <div class="seg" id="segBase"><button data-v="light" class="on">Light</button><button data-v="esri">Esri</button><button data-v="none">None</button></div>
+  <h3>Tour</h3>
+  <div class="seg" style="margin-bottom:4px"><button class="btn primary" id="sweepBtn">&#9654; Sweep</button><button class="btn" id="homeBtn">Overview</button></div>
+  <div class="zones" id="zoneBtns"></div>
+  <div class="kbd">Space sweep · D difference · I imagery · P PICF/RAW8 · 0 overview · 1–7 zones · H hide panel (recording)</div>
+</div>
+
+<div id="legend" class="panel"><div class="lt" id="legT"></div><div class="bar" id="legBar"></div><div class="ticks" id="legTicks"></div></div>
+<div id="caption" class="panel"><span id="capL"></span><span id="capR"></span></div>
+<div id="probe"></div>
+
+<script>/*__LEAFLET_JS__*/</script>
+<script>
+"use strict";
+const D = /*__DATA__*/null;
+const W = D.width, H = D.height, STEP = D.qStep, ND = D.qNodata;
+const $ = id => document.getElementById(id);
+
+// ---------------------------------------------------------------- colour maps
+const VIRIDIS = [[68,1,84],[72,40,120],[62,74,137],[49,104,142],[38,130,142],[31,158,137],[53,183,121],[109,205,89],[180,222,44],[253,231,37]];
+const RDBU = [[33,102,172],[67,147,195],[146,197,222],[209,229,240],[247,247,247],[253,219,199],[244,165,130],[214,96,77],[178,24,43]];
+function ramp(stops, t) {
+  t = Math.min(1, Math.max(0, t)) * (stops.length - 1);
+  const i = Math.min(stops.length - 2, Math.floor(t)), f = t - i, a = stops[i], b = stops[i + 1];
+  return [0,1,2].map(k => Math.round(a[k] + (b[k] - a[k]) * f));
+}
+const pack = (c, a = 255) => (a << 24) | (c[2] << 16) | (c[1] << 8) | c[0];   // little-endian RGBA
+function css(stops) { return "linear-gradient(90deg," + stops.map((c, i) => `rgb(${c})` + ` ${i / (stops.length - 1) * 100}%`).join(",") + ")"; }
+
+// ---------------------------------------------------------------- data
+function b64(s) { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
+const Q = {}; for (const k in D.layers) Q[k] = b64(D.layers[k]);
+const S = { mode: "swipe", right: "right", show: "heights", thr: 1, cmax: 30, opa: 0.85, frac: 0.5, base: "light" };
+const DIFF_MAX = 6;
+
+function canvasURL(fill) {
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const ctx = c.getContext("2d"), img = ctx.createImageData(W, H), u32 = new Uint32Array(img.data.buffer);
+  fill(u32); ctx.putImageData(img, 0, 0); return c.toDataURL("image/png");
+}
+function heightURL(q) {
+  const lut = new Uint32Array(256), thr = Math.round(S.thr / STEP);
+  for (let v = 0; v < 255; v++) lut[v] = v < thr ? 0 : pack(ramp(VIRIDIS, v * STEP / S.cmax));
+  return canvasURL(u => { for (let i = 0; i < q.length; i++) u[i] = lut[q[i]]; });   // lut[255] = 0 -> nodata transparent
+}
+function diffURL(a, b) {
+  const lut = new Uint32Array(509), thr = Math.round(S.thr / STEP);
+  for (let d = -254; d <= 254; d++) lut[d + 254] = pack(ramp(RDBU, 0.5 + d * STEP / (2 * DIFF_MAX)));
+  return canvasURL(u => { for (let i = 0; i < a.length; i++) {
+    const x = a[i], y = b[i];
+    u[i] = (x === ND || y === ND || (x < thr && y < thr)) ? 0 : lut[y - x + 254];
+  }});
+}
+
+// ---------------------------------------------------------------- map
+const bounds = L.latLngBounds(D.bounds);
+const map = L.map("map", { zoomControl: false, zoomSnap: 0.25, zoomDelta: 0.5, maxZoom: 21, minZoom: 10 });
+L.control.zoom({ position: "bottomright" }).addTo(map);
+map.fitBounds(bounds, { padding: [30, 30] });
+const BASE = {
+  light: L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", { maxZoom: 21, maxNativeZoom: 20, subdomains: "abcd", attribution: "&copy; OpenStreetMap contributors &copy; CARTO" }),
+  esri: L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 21, maxNativeZoom: 19, attribution: "Imagery &copy; Esri, Maxar, Earthstar Geographics (other dates)" }),
+  none: null };
+let baseLayer = null;
+function setBase(k) { if (baseLayer) map.removeLayer(baseLayer); baseLayer = BASE[k]; if (baseLayer) baseLayer.addTo(map); S.base = k; }
+
+for (const [name, z] of [["leftPane", 410], ["rightPane", 411], ["diffPane", 412], ["zonePane", 450]]) map.createPane(name).style.zIndex = z;
+const P = { left: map.getPane("leftPane"), right: map.getPane("rightPane"), diff: map.getPane("diffPane") };
+const ov = (url, pane, opacity = 1) => L.imageOverlay(url, bounds, { pane, opacity, interactive: false });
+const rgbL = D.rgb.left ? ov(D.rgb.left, "leftPane").addTo(map) : null;
+const rgbR = D.rgb.right ? ov(D.rgb.right, "rightPane").addTo(map) : null;
+const hL = ov(heightURL(Q.left), "leftPane", S.opa).addTo(map);
+const hR = ov(heightURL(Q.right), "rightPane", S.opa).addTo(map);
+const hD = ov(diffURL(Q.left, Q.right), "diffPane", S.opa);
+
+function redraw(which = "all") {
+  if (which === "all" || which === "left") hL.setUrl(heightURL(Q.left));
+  if (which === "all" || which === "right") hR.setUrl(heightURL(Q[S.right]));
+  if (S.mode === "diff" || which === "all") hD.setUrl(diffURL(Q.left, Q[S.right]));
+}
+function applyVisibility() {
+  const diff = S.mode === "diff";
+  P.left.style.display = P.right.style.display = diff ? "none" : "";
+  if (diff) { if (!map.hasLayer(hD)) hD.addTo(map); } else if (map.hasLayer(hD)) map.removeLayer(hD);
+  const showH = S.show === "heights";
+  for (const l of [hL, hR]) showH ? (map.hasLayer(l) || l.addTo(map)) : (map.hasLayer(l) && map.removeLayer(l));
+  $("divider").style.display = diff ? "none" : "";
+  $("sideL").style.display = $("sideR").style.display = diff ? "none" : "";
+  labels(); legend(); clip();
+}
+
+// ---------------------------------------------------------------- swipe
+function clip() {
+  const size = map.getSize(), nw = map.containerPointToLayerPoint([0, 0]), se = map.containerPointToLayerPoint(size);
+  const x = nw.x + size.x * S.frac;
+  P.left.style.clip = `rect(${nw.y}px, ${x}px, ${se.y}px, ${nw.x}px)`;
+  P.right.style.clip = `rect(${nw.y}px, ${se.x}px, ${se.y}px, ${x}px)`;
+  $("divider").style.left = (size.x * S.frac) + "px";
+}
+map.on("move zoom zoomend resize viewreset", clip);
+(function dragDivider() {
+  const h = $("handle"); let drag = false;
+  h.addEventListener("pointerdown", e => { drag = true; h.setPointerCapture(e.pointerId); map.dragging.disable(); e.stopPropagation(); });
+  h.addEventListener("pointermove", e => { if (!drag) return; const r = map.getContainer().getBoundingClientRect();
+    S.frac = Math.min(0.98, Math.max(0.02, (e.clientX - r.left) / r.width)); clip(); });
+  const end = () => { drag = false; map.dragging.enable(); };
+  h.addEventListener("pointerup", end); h.addEventListener("pointercancel", end);
+  L.DomEvent.disableClickPropagation(h);
+})();
+let sweeping = null;
+function sweep() {
+  if (S.mode !== "swipe") setMode("swipe");
+  cancelAnimationFrame(sweeping);
+  const keys = [[0, S.frac], [1.6, 0.12], [4.2, 0.88], [5.8, 0.5]], t0 = performance.now();
+  const ease = t => t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+  (function step(now) {
+    const t = (now - t0) / 1000; let i = 0; while (i < keys.length - 2 && t > keys[i + 1][0]) i++;
+    const [ta, a] = keys[i], [tb, b] = keys[i + 1], f = Math.min(1, (t - ta) / (tb - ta));
+    S.frac = a + (b - a) * ease(f); clip();
+    if (t < keys[keys.length - 1][0]) sweeping = requestAnimationFrame(step);
+  })(t0);
+}
+
+// ---------------------------------------------------------------- probe (hover readout)
+const PB = { min: L.CRS.EPSG3857.project(bounds.getSouthWest()), max: L.CRS.EPSG3857.project(bounds.getNorthEast()) };
+const fmt = v => v === ND ? "–" : (v * STEP).toFixed(1) + " m";
+map.on("mousemove", e => {
+  const p = L.CRS.EPSG3857.project(e.latlng);
+  const c = Math.floor((p.x - PB.min.x) / (PB.max.x - PB.min.x) * W), r = Math.floor((PB.max.y - p.y) / (PB.max.y - PB.min.y) * H);
+  const pr = $("probe");
+  if (c < 0 || r < 0 || c >= W || r >= H) { pr.style.display = "none"; return; }
+  const i = r * W + c, a = Q.left[i], b = Q[S.right][i];
+  const d = (a === ND || b === ND) ? "–" : ((b - a) * STEP >= 0 ? "+" : "") + ((b - a) * STEP).toFixed(1) + " m";
+  pr.innerHTML = `2021 ${fmt(a)} &nbsp;·&nbsp; 2022 ${fmt(b)} &nbsp;·&nbsp; <b>Δ ${d}</b>`;
+  pr.style.display = "block"; pr.style.left = (e.containerPoint.x + 16) + "px"; pr.style.top = (e.containerPoint.y + 16) + "px";
+});
+map.on("mouseout", () => $("probe").style.display = "none");
+
+// ---------------------------------------------------------------- zones
+const zoneLayers = {};
+if (D.zones.length) {
+  for (const z of D.zones) {
+    zoneLayers[z.id] = L.geoJSON(z.geometry, { pane: "zonePane", interactive: false,
+      style: { color: "#fff", weight: 2, dashArray: "6 5", fill: false, opacity: 0.95 } }).addTo(map);
+    const b = document.createElement("button"); b.className = "btn"; b.textContent = z.id; b.onclick = () => goZone(z.id);
+    $("zoneBtns").appendChild(b);
+  }
+}
+const sgn = v => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(3) + " m";
+function goZone(id) {
+  const z = D.zones.find(z => z.id === id); if (!z) return;
+  map.flyToBounds(zoneLayers[id].getBounds(), { padding: [90, 90], duration: 1.6 });
+  const s = z.stats, card = $("zcard");
+  if (!s) { card.innerHTML = `<h2>${id}</h2><div class="note">No paper statistics for this zone.</div>`; card.style.display = "block"; return; }
+  card.innerHTML = `<h2>${id}${z.name ? " · " + z.name : ""}${s.exploratory ? "<span>exploratory · mixed cover</span>" : ""}</h2>
+    <table><tr><td>Mean Δ, PICF</td><td>${sgn(s.picf)}</td></tr><tr><td>Mean Δ, RAW8</td><td>${sgn(s.raw8)}</td></tr>
+    <tr><td>ΔP95, PICF</td><td>${sgn(s.dp95)}</td></tr><tr><td>RMS disagreement</td><td>${s.rmsd.toFixed(3)} m</td></tr>
+    <tr><td>Common pixels</td><td>${s.pixels.toLocaleString("en-US")}</td></tr></table>
+    <div class="note">2022 minus 2021, paper Table II. Prediction differences, not measured growth.</div>`;
+  card.style.display = "block";
+}
+function home() { $("zcard").style.display = "none"; map.flyToBounds(bounds, { padding: [30, 30], duration: 1.4 }); }
+
+// ---------------------------------------------------------------- UI text
+function labels() {
+  const rad = D.layers.raw8 ? (S.right === "raw8" ? " · RAW8 input" : " · PICF input") : "";
+  const img = S.show === "img" ? "Imagery" : "CHMv2 heights";
+  $("sideL").innerHTML = `&#9664; ${D.leftLabel}<small>${img}</small>`;
+  $("sideR").innerHTML = `${D.rightLabel} &#9654;<small>${img}${rad}</small>`;
+  $("ttl").textContent = D.title;
+  $("sub").textContent = S.mode === "diff" ? `Prediction difference, 2022 minus 2021${rad}` :
+    "Same trees, two satellite passes — drag the divider";
+}
+function legend() {
+  if (S.mode === "diff") {
+    $("legT").textContent = "Δ height, 2022 − 2021"; $("legBar").style.background = css(RDBU);
+    $("legTicks").innerHTML = `<span>−${DIFF_MAX} m</span><span>2022 lower · 0 · 2022 higher</span><span>+${DIFF_MAX} m</span>`;
+  } else {
+    $("legT").textContent = `Predicted canopy height (hidden below ${S.thr} m)`; $("legBar").style.background = css(VIRIDIS);
+    const t = [0, S.cmax / 3, 2 * S.cmax / 3, S.cmax].map(v => Math.round(v));
+    $("legTicks").innerHTML = t.map((v, i) => `<span>${v}${i === 3 ? "+ m" : ""}</span>`).join("");
+  }
+  $("legend").style.display = S.show === "img" && S.mode === "swipe" ? "none" : "";
+}
+$("capL").textContent = `${D.model} · zero-shot · display pixel ≈ ${D.groundPx} m · predictions, not measured heights`;
+$("capR").textContent = "Date, viewing geometry and radiometry are confounded — differences show prediction sensitivity, not accuracy";
+if (!D.layers.raw8) $("raw8Box").style.display = "none";
+if (!D.rgb.left && !D.rgb.right) $("imgBtn").disabled = true, $("imgBtn").title = "Build with --rgb-left/--rgb-right";
+if (!D.zones.length) $("zoneBtns").innerHTML = `<span class="kbd" style="grid-column:1/-1;margin:0">Build with --zones for E01–E07</span>`;
+if (D.synthetic) { const s = document.createElement("div"); s.id = "synth"; s.textContent = "SYNTHETIC TEST DATA"; document.body.appendChild(s); }
+
+// ---------------------------------------------------------------- controls
+function seg(id, fn) { $(id).addEventListener("click", e => { const b = e.target.closest("button"); if (!b || b.disabled) return;
+  for (const x of $(id).children) x.classList.toggle("on", x === b); fn(b.dataset.v); }); }
+function setSeg(id, v) { for (const x of $(id).children) x.classList.toggle("on", x.dataset.v === v); }
+function setMode(v) { S.mode = v; setSeg("segMode", v); if (v === "diff") hD.setUrl(diffURL(Q.left, Q[S.right])); applyVisibility(); }
+function setRad(v) { if (!Q[v]) return; S.right = v; setSeg("segRad", v); redraw("right"); labels(); }
+function setShow(v) { if (v === "img" && !D.rgb.left && !D.rgb.right) return; S.show = v; setSeg("segShow", v); applyVisibility(); }
+seg("segMode", setMode); seg("segRad", setRad); seg("segShow", setShow); seg("segBase", setBase);
+function slider(id, key, unit, fn) { const el = $(id), out = $(id + "O"); const upd = () => { S[key] = +el.value; out.textContent = el.value + unit; };
+  upd(); el.addEventListener("input", upd); el.addEventListener("change", () => { fn(); legend(); }); }
+slider("thr", "thr", " m", () => redraw("all")); slider("cmax", "cmax", " m", () => redraw("all"));
+slider("opa", "opa", "", () => [hL, hR, hD].forEach(l => l.setOpacity(S.opa)));
+$("sweepBtn").onclick = sweep; $("homeBtn").onclick = home;
+L.DomEvent.disableClickPropagation($("ctrl")); L.DomEvent.disableScrollPropagation($("ctrl"));
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") return;
+  const k = e.key.toLowerCase();
+  if (k === " ") { e.preventDefault(); sweep(); }
+  else if (k === "d") setMode(S.mode === "diff" ? "swipe" : "diff");
+  else if (k === "i") setShow(S.show === "img" ? "heights" : "img");
+  else if (k === "p") setRad(S.right === "raw8" ? "right" : "raw8");
+  else if (k === "h") document.body.classList.toggle("clean");
+  else if (k === "0") home();
+  else if (/^[1-9]$/.test(k)) { const z = D.zones[+k - 1]; if (z) goZone(z.id); }
+});
+
+setBase("light"); applyVisibility();
+</script>
+</body>
+</html>

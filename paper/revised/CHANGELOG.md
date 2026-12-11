@@ -25,13 +25,13 @@ Rounded values (3.58, 1.54, 8.7–9.6 %, 14.2°, and so on) appear only in the a
 - **references.bib**: added `dong2025`.
 - Not deleted: the original `paper/` files are untouched; this revision lives in `paper/revised/`.
 
-## Markers to resolve
-1. **[CITE?]** Intro ¶1: "City-wide, up-to-date ALS is nevertheless costly".
-2. **[VERIFY]** Intro ¶1: "no recent, openly available city-wide ALS for Bucharest".
-3. **[VERIFY against paper]** Intro RQ3: Dong et al. reported false positives over built surfaces.
-4. **[VERIFY]** Results IV-A: 1.541 is H_0.30 regressed on H_0.60. Its intercept is not reported anywhere in the paper.
-5. **[VERIFY]** (LaTeX comment in abstract.tex): "small intercepts" is supported only for SPOT (0.814 m). The Pléiades reverse-fit intercept is needed to support it there.
-6. **[VERIFY]** (comment in references.bib): full author names and DOI for Dong et al. 2025.
-7. **[TODO: run analysis]** Limitations, RQ2: 2022−2021 roof control in Zone 1.
-8. ~~**[FIGURE TODO]** Fig. 1 study-area map~~ — resolved: `figures/study_area_map.pdf`, drawn from `data/vectors/` by `src/role3_audit/publication/make_study_area_map.py`.
-9. Implicit check: the intro says Dong et al. evaluated "Meta's earlier map" and cites it as Tolan et al. 2024. Confirm that this is the product they tested.
+## Markers (all resolved)
+1. [CITE?] "costly" ALS claim: removed.
+2. [VERIFY] Bucharest ALS claim: removed; Bucharest is now justified by data availability.
+3. [VERIFY against paper] Dong et al. false positives on built surfaces: sentence removed from the RQ3 description.
+4. [VERIFY] 1.541 slope direction: confirmed from `src/role3_audit/publication/rerun_tables.py` (`ols_x_on_y_slope` regresses the 0.30 m prediction on the 0.60 m one).
+5. "Small intercepts": the Pléiades fine-on-coarse intercept is 0.688 m (SPOT 0.814 m). It was recomputed from the repo's prediction rasters and crown polygons; that recomputation reproduced every published RQ1 number (means, medians, sign counts, OLS 0.554/0.399, R² 0.854, reverse slope 1.541, SPOT 1.633/0.814, R² 0.637, support medians). It is now reported in Results.
+6. Dong et al. bibliography: full author names from dblp; DOI added (it resolves to the journal's article 104791).
+7. "Meta's earlier map" clause: removed.
+8. [FIGURE TODO]: resolved (study-area map).
+9. [TODO: run analysis]: reworded as future work.
