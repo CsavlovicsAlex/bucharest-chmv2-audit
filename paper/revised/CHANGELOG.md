@@ -33,5 +33,5 @@ Rounded values (3.58, 1.54, 8.7–9.6 %, 14.2°, and so on) appear only in the a
 5. **[VERIFY]** (LaTeX comment in abstract.tex): "small intercepts" is supported only for SPOT (0.814 m). The Pléiades reverse-fit intercept is needed to support it there.
 6. **[VERIFY]** (comment in references.bib): full author names and DOI for Dong et al. 2025.
 7. **[TODO: run analysis]** Limitations, RQ2: 2022−2021 roof control in Zone 1.
-8. **[FIGURE TODO]** Fig. 1 study-area map.
+8. ~~**[FIGURE TODO]** Fig. 1 study-area map~~ — resolved: `figures/study_area_map.pdf`, drawn from `data/vectors/` by `src/role3_audit/publication/make_study_area_map.py`.
 9. Implicit check: the intro says Dong et al. evaluated "Meta's earlier map" and cites it as Tolan et al. 2024. Confirm that this is the product they tested.
