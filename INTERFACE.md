@@ -70,9 +70,15 @@ predictions/ kompsat_east_20220719_0p60m_picf_chmv2.tif   Role 2, Script 05
 | 04 `picf_radiometric_match` | Role 2 | East cutouts + cloud masks, `vectors/picf_roofs.geojson` | `processed/*_picf.tif`, `processed/*_raw8.tif` |
 | 05 `chmv2_sliding_inference` | Role 2 | cutouts (`*_picf.tif` for East), cloud masks | `predictions/*_chmv2.tif` |
 | 06 `fetch_static_wri_chmv2` | Role 2 | AOIs or cutouts (for the grid), internet | `predictions/static_wri_chmv2_*.tif`, cache in `raw/wri_chmv2/` |
-| 07 `build_stratified_controls` | Role 3 | AOIs, VHR cutouts (NIR), Sentinel-2, OSM | `vectors/` buildings, roads, Zone 1/2 |
-| 08 `score_crowns_and_controls` | Role 3 | `predictions/`, `vectors/` | statistics tables |
-| 09 `generate_paper_figures` | Role 3 | tables, predictions | `figures/` |
+| 07 `07_build_stratified_controls.py` | Role 3 | building polygons, optional road-surface polygons, vegetation polygons and optional coverage polygons | source-specific exports, Zone 1/Zone 2/unknown GeoJSON, exclusion CSV and geometry diagnostics |
+| 08 `08_score_crowns_and_controls.py` | Role 3 | prediction GeoTIFFs, optional crown polygons and/or control polygons, optional aligned cloud mask | per-feature, paired-crown, control-zone and provenance CSV/JSON |
+| 09 `09_generate_paper_figures.py` | Role 3 | Script 08 tables | descriptive crown/control PNGs, figure index and methods note |
+| 10a `10_audit_offnadir_effects.py` | Role 3 | Role 1 scene metadata and registration/coregistration JSON | theoretical relief and independent ground-registration audit JSON/figures |
+| 10b `10_measure_offnadir_displacement.py` | Role 3 | two imagery rasters, reviewed paired observations and per-image metadata JSON | displacement tables, summaries, vectors, provenance and supported figures |
+| 11 `11_analyze_resolution_sensitivity.py` | Role 3 | same-acquisition native/coarse imagery, crown polygons and optional raw source/predictions | resolution preflight JSON, crown support and optional prediction-validation/paired CSVs |
+| 12 `12_audit_rq2_delivery.py` | Role 3 | extracted Role 2 prediction delivery, corresponding imagery and crown polygons | validation JSON, summary/edge-profile tables, paired crown tables and figures |
+| 13 `13_analyze_rq1_offnadir_predictions.py` | Role 3 | four East predictions, E01–E07 areas, optional mask/metadata/cloud mask | prediction, coverage, vertical, ablation and horizontal diagnostics |
+| benchmark `benchmark_control_distances.py` | Role 3 | deterministic synthetic geometries | synthetic distance benchmark JSON |
 
 ## 4. `data/raw/`
 
@@ -195,22 +201,30 @@ Canopy-height rasters from Role 2 (Scripts 05–06), read by Role 3 (Scripts 08�
 
 ## 8. `data/vectors/`
 
-Role 1 AOIs confirmed; Role 3 please confirm or correct Role 3 vector schemas. All files: GeoJSON, EPSG:32635, polygons.
+Role 1 AOIs are confirmed; Role 3 vector schemas follow the current Script 07 contract below. Vector outputs use GeoJSON in EPSG:32635.
 
 | File | Producer | Content | Required attributes |
 |------|----------|---------|---------------------|
 | `east_overlap_aoi.geojson` | Role 1 | 1 polygon: overlap of the 2021 and 2022 East tiles | — |
 | `grozavesti_park_aoi.geojson` | Role 1 | 1 polygon: Parcul Grozăvești study area (661 crowns) | — |
 | `carol_park_aoi.geojson` | Role 1 | 1 polygon: Parcul Carol I (`900 × 900 m`) 100%-valid triple-sensor (`0.30 m` / `0.55 m` / `1.50 m`) overlap | — |
-| `osm_buildings_east.geojson` | Role 3 | OSM + Global Building Atlas footprints in the East AOI | `source` (`osm` / `gba`) |
-| `osm_roads_east.geojson` | Role 3 | road centrelines buffered to polygons | `highway` (OSM road type) |
-| `zone1_pure_builtup.geojson` | Role 3 | buildings/roads > 15 m from vegetation | `type` (`building` / `road`) |
-| `zone2_canopy_spillover.geojson` | Role 3 | buildings/roads 0–15 m from vegetation | `type` (`building` / `road`) |
+| `<source>_buildings_east.geojson` | Role 3 | polygonal building footprints for one validated source label; e.g. OSM → `osm_buildings_east.geojson`, GBA → `gba_buildings_east.geojson`; repeated files with the same label may be combined | `source` (actual source label), `source_labels`, `source_id`, `type=building`, `zone`, `distance_m`, `coverage_status`; source attributes retained |
+| `<source>_roads_east.geojson` | Role 3 | polygonal road-surface geometries for one validated source label; e.g. OSM → `osm_roads_east.geojson` | `source` (actual source label), `source_labels`, `source_id`, `type=road`, `zone`, `distance_m`, `coverage_status`; `highway` and other source attributes retained when present |
+| `zone1_pure_builtup.geojson` | Role 3 | combined eligible building/road surfaces strictly more than 15 m from mapped vegetation | `source` (actual label, or `multiple` for a deduplicated cross-source geometry), `source_labels`, available `source_id`, `type` (`building` / `road`), `zone`, `distance_m`, `coverage_status` |
+| `zone2_canopy_spillover.geojson` | Role 3 | combined eligible building/road surfaces from 0 through 15 m from mapped vegetation, inclusive | `source` (actual label, or `multiple` for a deduplicated cross-source geometry), `source_labels`, available `source_id`, `type` (`building` / `road`), `zone`, `distance_m`, `coverage_status` |
+| `unknown_controls.geojson` | Role 3 | building/road surfaces without sufficient vegetation-reference coverage for Zone 1/Zone 2 assignment | same provenance and status properties as the combined zones; `distance_m` may be null |
+| `unknown_and_excluded_controls.csv` | Role 3 | audit of unknown and excluded source features | `source_id`, `source_type`, `zone`, `distance_m`, `coverage_status`, `reason` |
 | `grozavesti_crowns.geojson` | Role 3 | the 661 delineated tree crowns | `crown_id` (unique integer) |
 | `picf_roofs.geojson` | Roles 1 + 2 together (plan, Week 2) | 20–30 (target 25) PICF roofs in the East overlap, see §8.1 | `roof_id` (unique integer), `material` (`concrete` / `asphalt` / `other`) |
 | `east_trees_aoi.geojson` | Role 2 (chosen Dec 2026) | tree areas for the off-nadir test (RQ1) in the East overlap: parks, an island and the Theodor Pallady street-tree corridor | `area_id` (E01…), `name`, `site_type`, `area_ha`, `reasoning` |
 
 The three AOI paths are in the config and read automatically by Script 06.
+
+Script 07 requires a source label in `SOURCE=PATH` for each building or road input. Labels are lowercase filename-safe slugs of at most 48 characters, starting with a letter and containing only letters, digits, `_` or `-`. Exports are named `<source>_buildings_east.geojson` or `<source>_roads_east.geojson`. Different providers are never combined into a file named for only one provider. Exact duplicate surfaces are retained once in combined strata with `source=multiple`, comma-delimited `source_labels`, and `duplicate_source_provenance` containing source IDs and attributes. A source-specific export retains the matching source label and source feature records. If an ID field is supplied, its original value remains in the source properties and the derived `source_id` is source-qualified; without one, Script 07 uses the input row position. Its additional geometry diagnostics are `geometry_repair` and `excluded_components`; a `duplicate_source_provenance` JSON array is written when deduplication combines source records.
+
+Road inputs must be actual polygonal road surfaces. Script 07 does not buffer road centrelines. Centreline buffering requires an explicitly agreed road-width rule; until a width or polygonal surface source is agreed, road-surface classification is unavailable. The `highway` attribute is preserved when present, as are other source properties.
+
+Distance is measured in metres in EPSG:32635. Zone 1 is strictly `distance_m > 15`; Zone 2 is `0 <= distance_m <= 15`. Classification remains `zone=unknown` when the vegetation reference is not asserted complete, a vegetation distance cannot be computed, or the coverage polygon does not cover the feature and its 15 m neighborhood. `coverage_status` records the run-level completeness assertion: the CLI writes `unverified` unless `--coverage-complete` is explicitly supplied and the vegetation layer contains usable polygons; then it writes `verified_present`. An empty vegetation layer stays `unverified`, and a feature may still have `zone=unknown` with `coverage_status=verified_present` when its local coverage polygon is insufficient. Script 08 excludes UNKNOWN/unsupported zones from control summaries. The flag records an operator assertion and does not prove complete vegetation mapping or physically vegetation-free controls.
 
 ### 8.1 PICF roofs
 
@@ -249,6 +263,8 @@ save as `data/vectors/picf_roofs.geojson` (EPSG:32635).
 | `controls.*` | `vegetation_buffer_m` (15), `fpr_thresholds_m` ([1.0, 2.0]) |
 | `scenes.*` | tile IDs, dates, off-nadir angles, sun elevations and cloud grades |
 | `role1.*` | raw subfolder names, AOI buffers, KOMPSAT radiance constants, cloud-mask and co-registration settings |
+
+The separate reviewed-point displacement workflow is `10_measure_offnadir_displacement.py`; its input fields, pixel-centre convention, ground-translation correction, outputs and limitations are documented in the Role 3 architecture section below.
 
 ### 9.1 Role 1 scripts — how to run
 
@@ -369,3 +385,133 @@ with rasterio.open("data/predictions/<file>.tif") as src:
 - Never compute statistics on the raw array without masking: −9999 would wreck means and percentiles.
 - Two rasters can be compared pixel by pixel only if `src.transform`, `src.width` and `src.height` are identical. Otherwise use a `static_wri_chmv2_on_*` file or resample first.
 - Vectors: `geopandas.read_file(path)`; check `gdf.crs == "EPSG:32635"` before overlaying on rasters.
+
+## Role 3 architecture and scope
+
+Role 3 validates upstream hand-offs and produces reproducible spatial audit products from supplied imagery, vectors and prediction rasters. It does not acquire or modify imagery, alter Role 2 predictions, or perform CHMv2 inference. Scripts 07–09 were the original planned control-construction, scoring and figure workflow. RQ1 required prediction/grid/cloud/area validation, paired vertical comparison and horizontal diagnostics; RQ2 required imagery-resolution preflight and full prediction-delivery validation. Scripts 10–13 were added for these distinct requirements. The distance benchmark checks the indexed control-distance implementation using synthetic geometry only.
+
+The software submission contains RQ1, RQ2 and RQ3 capabilities. **RQ3 scientific data acquisition, control construction on real study data and RQ3 scoring are deferred beyond the December 11 proof of concept; the proof-of-concept manuscript covers RQ1 and RQ2 only.** Script 07, Script 08 control scoring, Script 09 control figures and the benchmark remain documented software interfaces, not evidence that RQ3 has been executed.
+
+Default config and configured directory paths resolve from the repository root. Explicit relative CLI paths generally resolve from the working directory; Script 07 resolves relative vector inputs under its vector base. Run examples from the repository root. Defaults that depend on shared values read `config/paths_and_constants.yaml`. Use `--help` for the installed CLI; the examples and flags below were checked against the current source. Use new output directories for reproducible runs. Scripts 07 and 08 protect existing derived outputs unless `--overwrite` is supplied; Script 09 may replace same-named figure/index/note files. Scripts 12–13 reject existing output paths; Script 11 permits an existing empty directory and permits nonempty directories only with `--overwrite`; Script 10a offers `--overwrite`; Script 10b writes into its specified directory and has no overwrite guard; the benchmark writes the requested file and requires its parent directory to exist.
+
+## Role 3 script map and contracts
+
+| Script | Research question / purpose | Inputs and contract | Outputs / downstream use |
+|---|---|---|---|
+| `07_build_stratified_controls.py` | RQ3: construct operational built-up strata by distance to mapped vegetation. | Requires at least one `--buildings SOURCE=PATH` and `--vegetation PATH`; optional repeated `--roads SOURCE=PATH` must contain actual polygonal surfaces, and `--vegetation-coverage PATH` supports local completeness. Vector inputs need CRS metadata and polygonal geometry. Metric operations use configured `crs`; IDs combine source, type, canonical-path hash, source ID/row. | Source-specific building/road GeoJSON; `zone1_pure_builtup.geojson`, `zone2_canopy_spillover.geojson`, `unknown_controls.geojson`, `unknown_and_excluded_controls.csv`, `geometry_diagnostics.json`. Zone files feed Script 08. |
+| `08_score_crowns_and_controls.py` | RQ2 crown scoring and RQ3 control scoring. | Optional `--crowns` requires unique `crown_id`; repeatable layer list `--controls PATH [PATH ...]` requires `source_id`, `zone`, `coverage_status`; `--predictions PATH...` or configured prediction discovery; optional `--cloud-mask` exactly matches each prediction grid (1 excludes); `--cloud-mask-already-applied` skips mask application. Prediction is one-band float32 GeoTIFF in configured CRS, metres, band description `canopy_height_m`, NoData −9999; nonfinite and all-NoData rasters fail. Valid zero and negative finite values are retained. | Per-layer feature CSVs, `all_feature_statistics.csv`, `paired_crown_disagreement.csv`, `control_threshold_summary.csv`, `run_provenance.json`. Crown pairs use median predictions and explicit B-minus-A difference. Script 09 consumes the tables; Scripts 11 and 12 reuse its validation/scoring functions. |
+| `09_generate_paper_figures.py` | RQ2 crown distributions/pairs and RQ3 control distributions. | `--input-dir` points to Script 08 CSV outputs; `--output-dir` overrides configured figure directory; `--config` selects YAML. Empty/missing input tables produce no data plot. Control plots require eligible zones and verified coverage fields. | `crown_prediction_distributions.png`, `paired_crown_prediction_disagreement.png`, pair-specific Bland–Altman PNGs, optional `control_zone_prediction_distributions.png`, `figure_index.csv`, `scientific_methods_and_limitations.md`. Descriptive prediction agreement only. |
+| `10_audit_offnadir_effects.py` (10a) | RQ1: calculate hypothetical relief vectors and inspect independent flat-ground registration evidence. | Defaults to Role 1 `scene_metadata.csv`, `registration_validation_east.json`, and `coregistration_east.json`; flags `--config`, `--metadata`, `--registration`, `--coregistration`, `--heights`, required `--output-dir`, optional `--overwrite`. Metadata needs scene IDs, `incidence_deg`, `sat_azimuth_deg`, `off_nadir_deg`; registration JSON needs the expected independent-holdout method and consistent point count. | `offnadir_audit.json`, `theoretical_relief.png`, `independent_ground_residuals.png`. Uses incidence for relief and records spacecraft off-nadir separately. Script 13 imports its `displacement()` helper. Theoretical values are not measured crown movement. |
+| `10_measure_offnadir_displacement.py` (10b) | RQ1: measure reviewed paired point-feature positions and separate median ground translation from relative elevated-feature displacement. | Required reference/comparison images, selected band numbers, observation CSV and one metadata JSON per image; optional projected metric `--analysis-crs` and `--min-ground-points` (default 3). CSV requires `point_id`, `feature_class`, four zero-based pixel coordinates and `quality_status`; IDs unique. Metadata requires `acquisition_id`, `sensor`, `metadata_source`; supplied azimuth requires convention/source. Each raster must have CRS, invertible affine, positive dimensions and selected valid band. | Paired displacement CSV, ground/elevated summary JSONs, displacement GeoJSON, methods/provenance JSON and figures only when accepted observations support them. Does not automatically match imagery or infer height. This optional workflow is distinct from Script 13's correlation diagnostics. |
+| `11_analyze_resolution_sensitivity.py` | RQ2: preflight native/coarse imagery and crown support for same-acquisition Pléiades; optional SPOT imagery and prediction checks. | Required `--crowns` GeoJSON with unique non-null `crown_id`; `--native`/`--coarse` default to configured Grozăvești Pléiades pair. Optional `--source-pleiades`, `--spot-native`, paired `--predictions NATIVE COARSE`; `--config`, required `--output-dir`, optional `--overwrite`. Images require >=3 bands and EPSG:32635; tagged pair identity/date and 0.30/0.60 m resolution are checked; predictions must exactly match their imagery grids and Script 08 contract. | `resolution_preflight.json`; when predictions supplied, validation CSVs and `paired_resolution_disagreement.csv`. Uses Script 08 validation. Its optional prediction-scoring route overlaps Script 12; use Script 11 for image preflight and Script 12 for the full extracted prediction delivery. |
+| `12_audit_rq2_delivery.py` | RQ2: validate a complete delivered prediction folder and score Grozăvești Pléiades and SPOT crown pairs. | Required `--delivery-dir` and absent `--output-dir`; optional `--image-dir`, `--crowns`, `--config`, `--max-height-m` (default 96 m, validation bound only). Default imagery/vectors use configured processed/vector paths. Requires 661 unique crown IDs in EPSG:32635. Each prediction is checked blockwise for one-band float32, CRS, NoData, description, units, finite values, provenance tags and exact imagery-grid match. | Prediction validation JSON, whole-cutout statistics, per-raster edge-profile CSVs, per-sensor Script 08 outputs, crown-support/quantile and paired-sensitivity CSVs, summary JSON and paired-crown figures. Does not rewrite prediction or imagery rasters. |
+| `13_analyze_rq1_offnadir_predictions.py` | RQ1: validate four existing East predictions; compare vertical sensitivity, PICF/RAW8 and exploratory horizontal patterns. | Required `--delivery-dir`, `--areas`, absent `--output-dir`; exactly four expected PICF/RAW8 files and E01–E07 polygons with unique `area_id`. Optional `--horizontal-only`, `--no-height-threshold`, `--baseline-horizontal`, `--vegetation-mask`, `--metadata`, `--area-csv`, `--image-dir`, `--cloud-mask`, `--config`, and height/shift/correlation thresholds. Prediction rasters must share grid and meet the Role 2 raster contract. Cloud-mask grid/values and optional categorical class metadata are validated. | Prediction/area/cloud/mask validation JSON, per-condition and common-valid coverage, PICF/RAW8 vertical CSVs, ablation CSV, horizontal diagnostics CSV/NPZ/PNG, provenance, summary and methods note. Vertical and ablation support uses common valid pixels; horizontal correlation remains quality-gated and exploratory. |
+| `benchmark_control_distances.py` | RQ3 software check: benchmark indexed nearest-vegetation distance against exact union distance on deterministic synthetic geometries. | Required `--output PATH`; uses generated synthetic geometry, fixed random seed and repeated timings. It is not an input-data analysis. | JSON with timings, max distance discrepancy and classification equality; no study-area output. |
+
+### Script 07 CLI and classification details
+
+```bash
+python src/role3_audit/07_build_stratified_controls.py --help
+python src/role3_audit/07_build_stratified_controls.py \
+  --buildings osm=buildings.geojson --roads osm=road_surfaces.geojson \
+  --vegetation vegetation.geojson --vegetation-coverage vegetation_extent.geojson \
+  --coverage-complete --id-field feature_id --output-dir controls-run
+```
+
+Supported flags are `--config`, repeatable `--buildings`/`--roads`, `--vegetation`, `--vegetation-coverage`, `--vectors-dir`, `--processed-dir`, `--coverage-complete`, `--id-field`, `--output-dir`, `--overwrite`. Relative vectors resolve by `--vectors-dir` > `ROLE3_VECTORS_DIR` > configured `paths.vectors`; derived outputs default to `<paths.vectors>/role3`. Source labels are lowercase filename-safe slugs. Exact duplicate surfaces are deduplicated while source IDs and attributes are retained in provenance. Zone 1 is strictly > configured vegetation buffer (15 m in current YAML); Zone 2 includes 0 through 15 m. Missing, empty or lossy vegetation/coverage support fails closed to UNKNOWN/unverified. Road centerlines are never buffered without an approved width. Output CRS is configured metric CRS, currently EPSG:32635.
+
+### Scripts 08–09 scoring and figure data flow
+
+```bash
+python src/role3_audit/08_score_crowns_and_controls.py --help
+python src/role3_audit/08_score_crowns_and_controls.py \
+  --crowns data/vectors/grozavesti_crowns.geojson \
+  --controls controls-run/zone1_pure_builtup.geojson controls-run/zone2_canopy_spillover.geojson \
+  --predictions data/predictions/scene_a_chmv2.tif data/predictions/scene_b_chmv2.tif \
+  --output-dir score-run
+python src/role3_audit/09_generate_paper_figures.py \
+  --input-dir score-run --output-dir figure-run
+```
+
+Script 08 flags are `--config`, `--crowns`, `--controls` (one or more paths per option), `--overwrite`, `--predictions` (zero or more explicit paths; otherwise configured discovery), `--cloud-mask`, `--cloud-mask-already-applied`, `--output-dir`, and `--thresholds` (default from YAML). Feature CSVs retain a stable header when empty. Existing nonempty scoring directories require `--overwrite`; duplicate prediction stems and duplicate control paths fail to prevent output collisions. Control summaries keep zones and predictions separate; overlapping polygons can repeat pixel support, so the feature-weighted output is not a union-area estimate. Script 09 flags are `--config`, `--input-dir`, and `--output-dir`; it reads the Script 08 aggregate tables and omits unsupported plots rather than emitting placeholders.
+
+### RQ1 and RQ2 data flow
+
+- **RQ1:** Script 13 validates the four existing 2021/2022 PICF/RAW8 prediction rasters, common CRS/grid, NoData/finite/value bounds, cloud exclusion, and E01–E07 area coverage. It calculates 2022-minus-2021 vertical differences and PICF-versus-RAW8 ablation on shared valid support; correlation diagnostics use the same predictions and can optionally constrain support using a declared categorical vegetation mask. The mask is checked for class meanings, CRS and integer alignment; only its declared tree class contributes. The mask is a screening layer, not validated crown truth. Script 10a supplies incidence/azimuth-based theoretical relief separately. Script 10b is an optional independent reviewed-point workflow and is not a dependency of Script 13.
+- **RQ2:** Script 11 preflights the native/coarse same-acquisition imagery, per-band values/saturation and crown support. Script 12 independently validates the delivered prediction rasters against their source-image grids, then calls Script 08 for original-grid crown summaries and paired crown differences. Script 12 writes paired sensitivity plots; Script 09 separately generates reusable distribution and agreement figures from scoring tables, so select the needed products to avoid redundant illustrations. Pléiades 0.30/0.60 m is the controlled pair; SPOT 1.50/0.60 m is upsampling/representation sensitivity; Carol is delivery-level exploratory only without a crown layer. WRI is a separate model product, never independent height truth.
+- Prediction disagreement and control exceedance are not absolute accuracy. Absolute height accuracy requires independent height references. RQ3 control construction (07), control scoring (08), control plots (09) and the distance benchmark are documented software capabilities; real-data RQ3 analysis is deferred.
+
+Script 11 flags are `--config`, `--native`, `--coarse`, required `--crowns`, optional `--source-pleiades`, `--spot-native`, paired `--predictions`, required `--output-dir`, and `--overwrite`. It writes `resolution_preflight.json`; predictions add `validation_<prediction>.csv` and, if preflight permits, `paired_resolution_disagreement.csv`. Script 12 flags are `--config`, required `--delivery-dir`, optional `--image-dir`/`--crowns`, required `--output-dir`, and `--max-height-m`; its output path must not already exist. Script 13 flags are `--config`, required `--delivery-dir`, `--areas`, `--output-dir`, and optional `--horizontal-only`, `--no-height-threshold`, `--baseline-horizontal`, `--vegetation-mask`, `--metadata`, `--area-csv`, `--image-dir`, `--cloud-mask`, `--max-height-m` (60), `--max-shift-m` (30), `--canopy-threshold-m` (2), and `--min-correlation-pixels` (1000). Use a new `--output-dir` for every Script 13 run. The full filenames, raster class contracts and failure checks are recorded in each script's argparse help and the source-level contracts summarized above.
+
+### Script 10 inputs, coordinate conventions and physics
+
+Script 10a flags: `--config`, `--metadata`, `--registration`, `--coregistration`, `--heights` (default 0, 10, 20, 30 m), required `--output-dir`, optional `--overwrite`. Scene metadata uses `scene_id`, `incidence_deg`, `off_nadir_deg`, and `sat_azimuth_deg`; registration validation contains a method label, summary counts and point records with `dE_residual_m`/`dN_residual_m`. It verifies the independent-holdout method and count consistency. Outputs are `offnadir_audit.json`, `theoretical_relief.png`, and `independent_ground_residuals.png`. Relief uses height × tan(ground incidence), directed away from the satellite azimuth; off-nadir remains a separately reported spacecraft angle. Existing aligned masks/rasters are not shifted again.
+
+Script 10b required flags: `--reference-image`, `--comparison-image`, `--observations`, `--reference-band`, `--comparison-band`, `--reference-metadata`, `--comparison-metadata`, `--output-dir`; optional `--analysis-crs` (default EPSG:32635) and `--min-ground-points` (default 3). Required observation fields are `point_id`, `feature_class`, `reference_col`, `reference_row`, `comparison_col`, `comparison_row`, `quality_status`; optional `object_id`, `reviewer`, `notes`. Pixel coordinates are zero-based indices evaluated at pixel centres through each image's own affine. Only accepted ground/elevated records enter summaries; invalid/rejected rows retain exclusion reasons. Outputs are `paired_observation_displacements.csv`, `ground_registration_summary.json`, `elevated_displacement_summary.json`, `displacement_vectors.geojson`, `methods_and_provenance.json`, and supported figures. No automatic matcher, height retrieval or causal angle attribution is implemented. This workflow has no output overwrite guard; choose a fresh directory.
+
+### Review traceability: first Role 3 PR
+
+The first Role 3 PR review identified nine issues. The following fixes are present in the current source and have regression coverage; the GitHub review threads remain unresolved until the reviewer confirms them:
+
+| Finding | Correction in current implementation | Regression coverage |
+|---|---|---|
+| Duplicate source IDs across files/types | Script 07 IDs include source/type/canonical input path hash/original ID/row; provenance records source file and row. | `test_pr_repairs.py`, `test_07_production_cli.py`, `test_07_source_exports.py` |
+| Script 08 could not consume both control zones in one run | `--controls` accepts multiple layers and writes distinct per-layer CSVs. | `test_pr_repairs.py`, `test_role3_synthetic_e2e.py` |
+| Wrong default vectors directory | Relative vector resolution follows CLI > environment > configured `paths.vectors`; unused legacy `DEFAULT_VECTORS` was removed from Script 08. | `test_pr_repairs.py` |
+| Quadratic projected-feature lookup | Script 07 builds a source-ID dictionary for lookup. | `test_pr_repairs.py` multifile/reproducibility case |
+| Discarded vegetation could permit false Zone 1 eligibility | Geometry loss globally downgrades vegetation completeness; affected controls remain unverified/UNKNOWN. | `test_pr_repairs.py` geometry-loss cases |
+| Coverage geometry was not repaired | Script 07 repairs coverage polygons and records discarded/repaired counts. | `test_pr_repairs.py` invalid-coverage and loss cases |
+| Script 09 could fail on empty Script 08 tables | Empty CSV reads are handled and Script 08 writes stable headers for empty statistics. | `test_pr_repairs.py`, `test_09_generate_paper_figures.py` |
+| Control plots combined different prediction rasters | Script 09 groups by prediction × zone and reports plotted row counts. | `test_pr_repairs.py` figure grouping/count test |
+| City-scale distances lacked spatial indexing | Script 07 uses Shapely `STRtree.nearest`; synthetic test compares against exact union distances and zone boundaries. | `test_pr_repairs.py` distance equivalence; `benchmark_control_distances.py` benchmark |
+
+Current environment uses Shapely 2.1.2. `requirements.txt` does not declare a Shapely minimum, while the top-level `STRtree` import and index-returning nearest API require Shapely 2; compatibility with older Shapely installations remains a documented portability concern. No dependency manifest is changed by this interface update.
+
+### Reproducibility and validation commands
+
+```bash
+python -m pytest -q src/role3_audit/tests
+python -m py_compile src/role3_audit/*.py src/role3_audit/tests/*.py
+git diff --check
+```
+
+The Role 3 tests use synthetic fixtures for geometry boundaries/repair, missing and invalid support, raster grid/NoData/value contracts, scoring, figures, RQ1 correlation and mask behavior, RQ2 delivery validation, physics and end-to-end data flow. They are software tests, not Bucharest observations. No Role 3 analysis script downloads data or invokes CHMv2 inference. The synthetic distance benchmark is explicitly not a study-area performance result.
+
+### Table fields, run parameters and examples
+
+Role 3 uses Python 3.10+, NumPy, Rasterio, GeoPandas, Shapely 2, PyProj, PyYAML, pandas and Matplotlib; pytest is needed for tests. pandas is supplied transitively by GeoPandas in the current environment. Scripts 11/12 dynamically load Script 08 from the sibling path; Script 13 loads Script 10a from its sibling path. Keep this script set together. No direct inference/model dependency is imported by Role 3. `--processed-dir` in Script 07 is currently a reserved, unused CLI argument; it does not enable raster vegetation ingestion or NDVI calculation. Vegetation polygons must be supplied explicitly.
+
+The Script 08 feature-table header is `feature_id`, `prediction_id`, `prediction_path`, `layer_kind`, `sensor`, `scene`, `resolution_m`, `geometry_valid`, `exclusion_reason`, `coverage_status`, `zone`, `total_pixel_count`, `in_raster_pixel_count`, `valid_pixel_count`, `valid_pixel_fraction`, `mean_m`, `median_m`, `std_m`, `p95_m`, `max_m`, plus `fraction_above_<threshold>m`. Sampling uses pixel centres; valid fraction includes feature support outside the raster in its denominator. Per-layer files are `crowns_<prediction-stem>.csv` and `controls_<layer-stem>_<path-hash>_<prediction-stem>.csv`. The pairs table includes `crown_id`, `prediction_a`, `prediction_b`, per-side sensor/scene/resolution/valid support, `median_height_a_m`, `median_height_b_m`, `pair_mean_m`, and `median_height_difference_b_minus_a_m`. Pair ordering follows input prediction order (or sorted discovery); Script 12 passes native first and resampled second, giving 0.60 m minus native. Control summary columns are `prediction_id`, `zone`, `eligible_feature_count`, `valid_pixel_count`, `summary`, and `fraction_valid_pixels_above_<threshold>m`.
+
+Script 12 writes `prediction_validation.json`, `whole_cutout_statistics.csv`, `edge_profile_<prediction-stem>.csv` (axis, pixel index, valid count and mean), and `rq2_summary.json`. Sensor subdirectories contain Script 08 tables plus `crown_support_and_quantiles.csv` (sampled area and a P95-support flag) and `paired_crown_sensitivity.csv` (pair fields plus absolute median difference). Sensor figures are `<sensor>_crown_sensitivity.png`. Range bounds reject products for review; they never clamp predictions. Script 08 preserves negative finite predictions; Scripts 12/13 flag negative values as outside their explicit review bounds. Preflight failures in Script 11 and blocked comparisons in Script 12 can be recorded in JSON while the CLI still exits 0; downstream users must inspect status/failure fields, not only the process exit code. Raw Pléiades representation/clipping and independently verified SPOT band ordering remain upstream provenance limitations. Carol date/sensor/processing differences and absence of crowns prevent a controlled crown-level comparison.
+
+Script 13 expects `kompsat_east_20210729_0p60m_picf_chmv2.tif`, `kompsat_east_20220719_0p60m_picf_chmv2.tif`, and the corresponding two `_raw8_chmv2.tif` files. Optional area CSV needs `Area ID`; its E01–E07 IDs must match GeoJSON `area_id`. Outputs include `prediction_validation.json`, `tree_area_validation.json`, `cloud_mask_validation.json`, `rq1_provenance.json`, `rq1_summary.json`, `methods_and_limitations.md`, `horizontal_displacement_exploratory.csv`, `correlation_surface_<area_id>.npz`, `correlation_<area_id>.png`, and `theoretical_vs_empirical_exploratory.png`. Full runs also write `vertical_comparison_picf.csv`, `vertical_comparison_raw8.csv`, `picf_ablation_by_area.csv`, `per_condition_coverage.csv`, `common_valid_coverage.csv` and vertical maps/distributions. Masked runs add `vegetation_mask_validation.json` and `vegetation_mask_coverage.csv`; a baseline adds `horizontal_comparison_with_previous.csv` joined one-to-one by `area_id`.
+
+The optional vegetation raster must be one-band uint8, described as `tree_class`, NoData 255, in the prediction CRS, north-up and integer aligned in scale/origin. `CLASSES` must declare 0=no tree, 1=tree, 2=excluded cloud/shadow, 255=NoData using the delivered metadata syntax. Only class 1 is resampled in memory to prediction windows by nearest neighbour; uncovered pixels remain excluded. The delivered 9.6 m joint-date/model-assisted screening mask is not independent crown truth. `--horizontal-only` omits vertical tables and figures but still validates inputs and checks the 2021 PICF/RAW8 identity. Correlation requires peak >=0.20, PSR >=3, nonadjacent peak margin >=0.10 and no search-boundary hit. A `proxy_candidate` is still subject to vegetation/image review; an unsuitable peak is not measured displacement. The sign is target (2022) minus reference (2021). Height thresholds and theoretical relief are separate from observed movement.
+
+Examples below require locally supplied inputs; paths naming reviewed observations and per-image JSON are interface examples, not files distributed with this PR. These commands document execution and do not imply that RQ3 has been run.
+
+```bash
+python src/role3_audit/10_audit_offnadir_effects.py --output-dir physics-new
+python src/role3_audit/10_measure_offnadir_displacement.py \
+  --reference-image reference.tif --comparison-image comparison.tif \
+  --reference-band 1 --comparison-band 1 --observations reviewed_points.csv \
+  --reference-metadata reference.json --comparison-metadata comparison.json \
+  --output-dir points-new
+python src/role3_audit/11_analyze_resolution_sensitivity.py \
+  --crowns data/vectors/grozavesti_crowns.geojson --output-dir preflight-new
+python src/role3_audit/12_audit_rq2_delivery.py \
+  --delivery-dir data/predictions/req2 --output-dir delivery-new
+python src/role3_audit/13_analyze_rq1_offnadir_predictions.py \
+  --delivery-dir data/predictions/role2_rq1_delivery \
+  --areas data/vectors/role2_rq1_tree_areas/east_trees_aoi.geojson --output-dir rq1-new
+python src/role3_audit/13_analyze_rq1_offnadir_predictions.py \
+  --delivery-dir data/predictions/role2_rq1_delivery \
+  --areas data/vectors/role2_rq1_tree_areas/east_trees_aoi.geojson \
+  --vegetation-mask 'data/predictions/tree areas for comparison on req1/east_tree_mask_10m.tif' \
+  --horizontal-only --baseline-horizontal rq1-new/horizontal_displacement_exploratory.csv \
+  --output-dir rq1-screened-new
+python src/role3_audit/benchmark_control_distances.py --output /tmp/control-benchmark-new.json
+```
+
+Use an existing local Python environment; no dependency installation or download is performed by these examples. For Fish use `set -gx MPLCONFIGDIR /tmp/role3-mpl` and `set -gx OPENBLAS_NUM_THREADS 1` before test or figure commands. Script 10b requires accepted independent ground/elevated points and per-image metadata, with no substitution from predictions or Grozăvești crowns. Median ground correction is subtracted only with sufficient accepted ground points; no automatic outlier removal occurs, and raw-only status is retained otherwise. Its vectors use zero-based pixel centres (`col+0.5`, `row+0.5`) and bearings clockwise from projected grid north.

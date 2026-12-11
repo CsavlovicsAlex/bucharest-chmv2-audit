@@ -1,0 +1,24 @@
+\section{Study area, data and prediction provenance}
+The study uses the East Bucharest overlap corridor and Parcul Groz\u{a}ve\textcommabelow{s}ti, Romania. Project products use WGS 84 / UTM zone 35N (EPSG:32635). Table~\ref{tab:design} summarizes the comparison hierarchy; the seven East zones are not the Groz\u{a}ve\textcommabelow{s}ti crown inventory.
+
+East KOMPSAT-3A imagery was acquired on 29 July 2021 and 19 July 2022. Acquisition metadata record nominal native GSD 0.55 m, off-nadir angles 14.21$^\circ$ and 24.53$^\circ$, ground incidence 15.44$^\circ$ and 26.74$^\circ$, satellite azimuth 193.54$^\circ$ and 261.63$^\circ$, sun elevation 62.56$^\circ$ and 63.22$^\circ$, and sun azimuth 213.95$^\circ$ and 216.35$^\circ$, respectively. The analyzed predictions occupy a common 0.60 m grid. July season and similar solar elevation do not remove the nearly one-year interval or the changed viewing azimuth. E01--E05 are selected approximate analysis zones from a 9.6 m joint-date vegetation screen assisted by historical Meta/WRI CHMv2 support. The screen requires NDVI $>0.35$ in both dates, common valid support, 2022 cloud exclusion grown by two coarse cells, and a historical-height share of at least 0.6 at $\geq5$ m. Four-connected components $\geq2$ ha were ranked by descending area rounded to 0.1 ha (ties retain row-major component discovery order); candidates \#5, \#16, \#10, \#17 and \#12 define E01--E05 after one-cell closing, hole filling and boundary tracing with rings below 0.5 ha discarded. These are manually chosen contextual cases (parks near buildings, lakeside wood and residential trees), not the five largest components; no systematic selection rule beyond the explicit candidate list is recorded. E06 derives from a 2021 land/water mask and includes buildings. E07 is a hand-traced 2021-image road centreline buffered by 40 m. An overpass note dated approximately 2023 does not establish change between the study acquisitions.
+
+E01--E05 are contextual cases rather than representative city-wide or demonstrably pre-analysis test areas. Named polygon authors/reviewers, final delineation/freeze dates and whether delineation preceded prediction inspection are unknown; local delivery timestamps do not resolve this chronology. The repository documentation records the available file and run history.
+
+The primary RQ2 comparison uses Pl\'eiades Neo acquired on 2 August 2023, exported at 0.30 and 0.60 m, with the same 661 crown polygons. The secondary SPOT 7 comparison uses 20 August 2021 imagery at 1.50 and 0.60 m. The two input grids were separately cubic-warped from source products; ``0.60 m resampled input'' does not imply resampling the delivered 0.30 or 1.50 m prediction. No height-reference attribute is used from the crown layer.
+
+Saved rasters identify checkpoint \nolinkurl{facebook/dinov3-vitl16-chmv2-dpt-head} \cite{checkpoint}, a DINOv3 ViT-L / DPT height model. Inference uses fixed $512\times512$-pixel chips. The exact model/processor revision and hardware identity are not independently established; delivery metadata are summarized in the repository documentation. We consume these products without rerunning inference. The East pair has PICF (pseudo-invariant calibration feature) radiometric matching and a RAW8 no-matching ablation; both use the shared eight-bit preparation described by the upstream pipeline.
+
+Parcul Carol I is a separate park in Bucharest, supplying only supporting raster-delivery evidence: Pl\'eiades Neo (2 August 2023), KOMPSAT-3A (25 August 2021) and SPOT 7 (20 August 2021), at their delivered input resolutions and 0.60 m. There is no verified Carol crown layer. Two grid-matched static Meta/WRI rasters are separate model products based on other imagery, not height truth.
+
+\begin{table*}[!t]
+\centering\footnotesize
+\caption{Experimental design and interpretation. GSD values are metres; East predictions are evaluated at 0.60 m despite nominal 0.55 m source imagery.}\label{tab:design}
+\begin{tabularx}{\linewidth}{@{}l l >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X@{}}\toprule
+Study / sensor & Input grids & Sampling support & Interpretation \\\midrule
+East / KOMPSAT-3A & 0.60 / 0.60 & E01--E05 principal; E06--E07 exploratory & Repeat-pass sensitivity; geometry/date confounded \\
+Groz. / Pl\'eiades Neo & 0.30 / 0.60 & Same 661 crowns & Primary same-acquisition representation comparison \\
+Groz. / SPOT 7 & 1.50 / 0.60 & Same 661 crowns & Upsampling sensitivity; no new detail \\
+Carol / three sensors & Multiple grids & Raster delivery only & Sensor/date/processing confounded; no crown analysis \\\bottomrule
+\end{tabularx}
+\end{table*}
