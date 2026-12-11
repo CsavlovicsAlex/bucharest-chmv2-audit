@@ -180,7 +180,7 @@ Canopy-height rasters from Role 2 (Scripts 05–06), read by Role 3 (Scripts 08�
 
 - One file per input cutout; name = input name + `_chmv2`.
 - **Same grid as the input cutout** (same transform, width, height): pixel (r, c) of the prediction is pixel (r, c) of the image.
-- Model `facebook/dinov3-vitl16-chmv2-dpt-head`, zero-shot; 512 × 512 px chips, 50 % overlap, Hann blending, float16.
+- Model `facebook/dinov3-vitl16-chmv2-dpt-head`, zero-shot; 512 × 512 px chips, 50 % overlap, Hann blending, bfloat16 (float16 overflows in this model: inf outputs).
 - Tags: `source_file`, `model`, `chip_size_px`, `chip_overlap`, `blend_window`, `bands_rgb`, `stretch`, `input_gsd_m`, `summary`.
 
 ### 7.3 Meta/WRI published map — `static_wri_chmv2_<area>.tif` (Script 06)
@@ -216,6 +216,7 @@ Role 1 AOIs are confirmed; Role 3 vector schemas follow the current Script 07 co
 | `unknown_and_excluded_controls.csv` | Role 3 | audit of unknown and excluded source features | `source_id`, `source_type`, `zone`, `distance_m`, `coverage_status`, `reason` |
 | `grozavesti_crowns.geojson` | Role 3 | the 661 delineated tree crowns | `crown_id` (unique integer) |
 | `picf_roofs.geojson` | Roles 1 + 2 together (plan, Week 2) | 20–30 (target 25) PICF roofs in the East overlap, see §8.1 | `roof_id` (unique integer), `material` (`concrete` / `asphalt` / `other`) |
+| `east_trees_aoi.geojson` | Role 2 (chosen Dec 2026) | tree areas for the off-nadir test (RQ1) in the East overlap: parks, an island and the Theodor Pallady street-tree corridor | `area_id` (E01…), `name`, `site_type`, `area_ha`, `reasoning` |
 
 The three AOI paths are in the config and read automatically by Script 06.
 
@@ -290,7 +291,7 @@ pip install -r requirements.txt pytest
 huggingface-cli login        # only for Script 05 with the real model; accept the gated licence first
 ```
 
-Script 05 with the real model needs an NVIDIA GPU (fp16, ~4–6 GB VRAM) or Colab; everything else runs anywhere.
+Script 05 with the real model needs an NVIDIA GPU with bfloat16 support (RTX 30xx or newer, ~4–6 GB VRAM; otherwise float32) or Colab; everything else runs anywhere.
 
 ### 10.0 Script 04 — PICF radiometric matching
 

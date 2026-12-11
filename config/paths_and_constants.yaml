@@ -16,7 +16,7 @@ aoi:
 
 model:
   hf_id: facebook/dinov3-vitl16-chmv2-dpt-head
-  dtype: float16
+  dtype: bfloat16   # float16 overflows in DINOv3 (inf outputs); bfloat16 matches float32
   target_gsd_m: 0.60          # GSD CHMv2 was trained on
   chip_size_px: 512
   chip_overlap: 0.5
