@@ -1,0 +1,99 @@
+\section{Results}
+\subsection{Validated delivery and RQ1 vertical sensitivity}
+All four East predictions pass their recorded raster contracts on a common 0.60 m grid. Cloud exclusions and all seven area geometries pass their recorded checks. E01--E06 have full common sampled support; E07 retains 415826 of 421484 pixel centres (98.66\%).
+
+PICF mean differences are positive in all seven areas (Table~\ref{tab:rq1}). E01--E05 range from +0.391 to +4.088 m, with mean absolute pixel disagreement 1.585--4.695 m and RMS disagreement 2.158--5.518 m. The exploratory E06/E07 means are +0.669/+0.195 m. This statement concerns mean differences, not every pixel or every height statistic: for example, E01's area maximum prediction decreases. Positive mean differences alone cannot establish growth. The NDVI-only screen selects 470458 coarse blocks of 16$\times$16 pixels using NDVI $>0.35$ on both dates and no height input: 120437248 common-valid 0.60 m samples (43.357 km$^2$). PICF mean/RMS disagreement is +1.158/3.749 m; RAW8 is +0.440/3.659 m. Positive/negative/zero counts are 63772862/56664294/92 for PICF and 65534606/54902586/56 for RAW8. The overlap PICF--RAW8 mean gap, 0.72 m, exceeds the per-zone contrast range ($-0.505$ to +0.453 m).   E06/E07, selected separately, also have positive PICF means (+0.669/+0.195 m), but mixed cover prevents stable-control interpretation.
+
+\begin{table*}[!t]\centering\footnotesize
+\caption{East area-level results on common-valid support. Differences are 2022 minus 2021 in metres; $\Delta$P95 is the difference of marginal area P95 values. E06/E07 are exploratory mixed-cover areas.}\label{tab:rq1}
+\input{tables/rq1}
+\end{table*}
+
+
+
+The delivered 2021 PICF and RAW8 predictions are globally identical on valid values and NoData support. For E01--E05, PICF-minus-RAW8 contrasts of mean temporal difference range from $-0.505$ to +0.453 m. PICF reduces mean absolute disagreement in E02--E04 and increases it in E01/E05; it does not uniformly remove the repeat-pass difference or establish better accuracy.
+
+\subsection{Horizontal displacement remains unresolved}
+None of seven unmasked areas passes all horizontal gates. Their nonadjacent margins range from 0.016 to 0.082, below 0.10, despite peak-to-sidelobe ratios above 3. With the 9.6 m screen, six areas produce diagnostic peaks, all failing the ambiguity margin (0.024--0.084); E07 has insufficient texture/valid support. Table~\ref{tab:radius} retains that missing peak as N/A. A post-hoc sweep finds only E02 meeting stored gates at 0.08 in both workflows; at 0.09, 0.10, 0.11 and 0.12 no area passes. This does not justify relaxing the primary 0.10 margin or establish physical movement. The rejection is method-dependent: the 1 m exclusion reproduces all original margins, whereas 3 m makes all thirteen finite peaks meet the unchanged numeric gates; those passing peaks have not been checked against the relief direction, so they are not classified as noise or signal. The local window is centered on the coarse winner, not recentered on the refined winner; 1 m and the original eight-neighbour exclusion coincide on this grid but are not generally equivalent. Wider native-grid competitor scoring would require a separately specified search. At 5 m only unmasked E05 has a local competitor; at 10 m none does. These undefined margins expose the small local window, not independent corroboration of any shift. On the full coarse surface with global competitors, the 1 m margin gate is met by 5 of 7 unmasked and 4 of 6 screened areas; this different diagnostic applies only the margin gate (not PSR or support gates) and does not replace original acceptances. No independently validated horizontal displacement is established; the original gate failures alone do not demonstrate intrinsically ambiguous data or zero movement.
+
+\begin{table}[!t]\centering\footnotesize
+\caption{Local margin by competitor exclusion radius. U = unmasked; V = vegetation-screened. The $9 \times 9$-offset refinement window spans 4.8 m, so competitors beyond about 2.4 m come only from window corners; 3 m and 5 m values are window-limited. Primary gate: 0.10. The 1 m values reproduce original margins; N/A is undefined, not a pass.}\label{tab:radius}
+\begin{tabular}{@{}llrrrr@{}}\toprule Area & Mode & 1 m & 3 m & 5 m & 10 m\\\midrule
+E01 & U & 0.027 & 0.361 & N/A & N/A \\
+E01 & V & 0.033 & 0.369 & N/A & N/A \\
+E02 & U & 0.082 & 0.375 & N/A & N/A \\
+E02 & V & 0.084 & 0.386 & N/A & N/A \\
+E03 & U & 0.062 & 0.390 & N/A & N/A \\
+E03 & V & 0.065 & 0.410 & N/A & N/A \\
+E04 & U & 0.050 & 0.255 & N/A & N/A \\
+E04 & V & 0.054 & 0.266 & N/A & N/A \\
+E05 & U & 0.016 & 0.113 & 0.327 & N/A \\
+E05 & V & 0.024 & 0.159 & N/A & N/A \\
+E06 & U & 0.040 & 0.334 & N/A & N/A \\
+E06 & V & 0.026 & 0.179 & N/A & N/A \\
+E07 & U & 0.059 & 0.637 & N/A & N/A \\
+E07 & V & N/A & N/A & N/A & N/A \\
+\bottomrule\end{tabular}
+\end{table}
+
+As a secondary registration sanity check, the author (Rare\textcommabelow{s}-Stefan Tcaciuc) selected $n=8$ E07 crown-feature pairs and $n=6$ local ground controls in RGB imagery: the locally adjusted median magnitude is 2.459 m (range 1.191--10.418 m), with component medians $-1.631$ m east and $-1.234$ m north (Table~\ref{tab:points}). Ground residual median/RMS magnitudes are 0.921/1.304 m, and whole-group control omissions give crown medians 2.342--2.510 m. The offsets (about 1.2--10.4 m) are of the same order as saved registration RMSE (1.08--1.59 m) and the rounded control residual median (0.92 m); they cannot be separated from registration error. Human-checked blinded AI review found clear coarse correspondence only for T01/T03, with the other six crown centers ambiguous or unmatched; ground context matched in three centers and was ambiguous in three. Excluding the two ``No match'' pairs gives 2.00 m, while the two ``Clear cluster'' pairs give 3.28 m ($n=2$); restoring G05 and G01 alongside the six later controls gives nine crown pairs, seven ground controls and 2.626 m, or 2.989 m using G01 alone. G02--G04 (and G05) were reclassified after the author's crown clarification; G05 was excluded as a near-duplicate of G03 (both positions within two pixels), and six ground-specific controls superseded G01. These post-hoc decisions were logged without timestamps; their ordering relative to offset computation and an explicit reason for replacing G01 are not recorded, so the alternatives are strictly sensitivity checks. The separate roof pair and remote E05 crown are not E07 crown replicates. This human-checked AI review supplied no repeat placements, does not represent an independent external observer or calibrated uncertainty estimate, and does not validate physical crown displacement; the clustered controls were not held out and the adjustment is not elevated-object registration.
+
+\begin{table}[!t]\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{Author-selected E07 pair offsets, 2021 to 2022, after local ground translation adjustment (metres). Human-checked AI categories are coarse visual assessments, not independent external validation.}\label{tab:points}
+\begin{tabular}{@{}lrrrl@{}}\toprule
+ID & Adj. E & Adj. N & $|\mathbf v|$ & Visual review\\\midrule
+G02 & -2.798 & 0.306 & 2.815 & Ambiguous\\
+G03 & -4.012 & 0.026 & 4.012 & No match\\
+G04 & -10.360 & -1.094 & 10.418 & No match\\
+T01 & -3.918 & -2.121 & 4.456 & Clear cluster\\
+T02 & -0.464 & -1.841 & 1.898 & Ambiguous\\
+T03 & 0.563 & -2.027 & 2.104 & Clear cluster\\
+T04 & 0.096 & -1.187 & 1.191 & Ambiguous\\
+T05 & 0.282 & -1.281 & 1.311 & Ambiguous\\
+\bottomrule\end{tabular}\end{table}
+
+At hypothetical $h=20$ m, the recorded theoretical radial displacements are 5.524 and 10.076 m, a scalar difference of 4.553 m. Accounting for azimuth yields a differential of +8.676 m east and $-3.904$ m north, magnitude 9.514 m. Dividing the $h=20$ m components by 20 gives a relief differential approximately $(+0.434h,-0.195h)$ m east/north, linear in height. Observed adjusted component medians are $-1.63$ m east and $-1.23$ m north: east has the opposite predicted sign for any positive $h$, while north has the same sign. The audit does not support or validate the relief calculation; these metadata-based theoretical values are not measurements of tree movement.
+
+\subsection{RQ2 paired crown sensitivity}
+All 12 RQ2 delivery rasters pass their recorded checks, including ten inference outputs and two separate static model products. All 661 Groz\u{a}ve\textcommabelow{s}ti crowns are matched in each sensor pair, with complete sampled prediction support in both conditions; none is missing, excluded or unchanged in the paired tables. Primary Pl\'eiades RGB preflight also reports complete support in both products. 
+
+Pl\'eiades mean and median differences are $-3.577$ and $-3.338$ m; 568 crowns decrease and 93 increase. SPOT 7 mean and median differences are +2.108 and +1.831 m; 543 increase and 118 decrease. Figs.~\ref{fig:pleiades} and \ref{fig:spot} show directional product regressions and residual diagnostics. 
+
+
+
+The descriptive OLS slopes/intercepts are 0.554/0.399 m for Pl\'eiades ($R^2=0.854$) and 1.633/0.814 m for SPOT ($R^2=0.637$), each with $n=661$. Theil--Sen slopes of 0.557 and 1.686 support the descriptive directions. Structured residuals also limit a single linear summary. Reverse X-on-Y slopes are 1.541 (Pléiades) and 0.390 (SPOT), equivalent to Y-on-X slopes 0.649 and 2.564. Equal-error-variance total least squares gives 0.577 and 2.373; the variance ratio of one is hypothetical, not established by reference truth. Directional slopes therefore bracket materially different summaries, especially for SPOT; no single slope summarizes the comparison or bounds physical truth.
+
+\begin{figure*}[!t]\centering
+\includegraphics[width=\linewidth]{rq2_pleiades_regression.png}
+\caption{Pl\'eiades Neo, 2 August 2023, 661 crowns in Groz\u{a}ve\textcommabelow{s}ti. Left: 0.60 m resampled-input predictions against 0.30 m input predictions, with 1:1 equality and directional OLS. Colour denotes polygon area. Right: residuals relative to the fitted product relationship. Neither product is ground truth; the line is not a correction.}\label{fig:pleiades}
+\end{figure*}
+\begin{figure*}[!t]\centering
+\includegraphics[width=\linewidth]{rq2_spot7_regression.png}
+\caption{SPOT 7, 20 August 2021, 661 crowns. Panels parallel Fig.~\ref{fig:pleiades}, with X from the 1.50 m input and Y from the 0.60 m resampled input. Upsampling supplies no new observed detail. Residuals are product differences relative to the descriptive fit, not height-reference errors.}\label{fig:spot}
+\end{figure*}
+
+Area groups Q1--Q4 contain 166, 165, 165 and 165 crowns (observed areas 4.835--217.745 m$^2$). The mean differences retain their overall directions: Pl\'eiades $-3.199$, $-3.206$, $-4.197$, $-3.710$ m; SPOT +2.107, +1.750, +2.215, +2.359 m. Neither sequence of means is monotonic. Area-equivalent median 0.60 m cell counts are 87.82, 147.49, 213.45 and 322.01; actual target sampled support varies from 14 to 602 cells per crown (median 178). SPOT 1.50 m support has median 28 and minimum two sampled cells despite complete validity among sampled cells. Pl\'eiades 0.30 m support has median 711 and minimum 53. Restricting SPOT to at least 10/20 samples retains 634/477 crowns with means +2.084/+2.099 m and sign counts 523/111 and 399/78 (increase/decrease; no zeros). Only 3 of the original 166 Q1 crowns remain at $\geq20$ cells; support filtering is also a size filter, so the filtered result describes larger crowns. Original area-group boundaries are retained, and filtered summaries do not supersede the equal-crown inventory mean. Native-cell-weighted means are +2.198 m overall, +2.193/+2.218 m after filtering; these weights change the estimand, not accuracy. SPOT primary-seed (20261211) 2.5th/97.5th percentile endpoints of the mean difference lie between 1.713 and 2.470 m across 50, 75 and 100 m block widths and two origins; three seeds were used for sensitivity, and the largest seed-to-seed ranges are 0.026 m (lower endpoint) and 0.021 m (upper), measuring finite-resampling variability only. Pléiades endpoints range from $-4.905$ to $-2.454$ m across 125 and 150 m blocks with only 10--15 occupied blocks and one seed (20261211): these are unstable sensitivity ranges, not population intervals.
+
+Pléiades correlation persists to about 100--125 m without establishing a precise covariance range; SPOT normalized centered products are 0.192, 0.036 and 0.011 at 0--25, 25--50 and 50--75 m (these are not normalized semivariances).
+
+Carol I has six sensor/GSD imagery products with corresponding inference-grid checks, but no crown-level result. Pl\'eiades, KOMPSAT and SPOT acquisitions span different dates, and KOMPSAT 0.55/0.60 m inputs use separately calculated percentile stretches. This ancillary delivery audit is not equivalent to the Groz\u{a}ve\textcommabelow{s}ti paired design.
+
+
+\subsection{RQ3: partial operational proximity evidence}
+After excluding 27 footprints intersecting the 25 PICF-fitting roofs, 20327 buildings were screened. At NDVI 0.20, 129 are Zone 1, 17453 Zone 2 and 2745 unknown. Common-valid support is 180414 Zone 1 pixels (64949.04 m$^2$) and 9571898 Zone 2 pixels (3445883.28 m$^2$). Strict $>2$ m counts are 0/180414 in Zone 1 across all four products, versus 8.67--9.61\% in Zone 2; $>1$ m rates are 0--0.046\% versus 11.65--13.12\%. Zone 1 contains 67/129/308 buildings at NDVI 0.10/0.20/0.30; at 0.30 its $>2$ m rate is nonzero, 0.031--0.053\% of 334860 valid pixels. Thus the central-threshold zero is definition-sensitive. This partly answers RQ3 as a conditional proximity association, not a decomposition into hallucination and real overhang. Twenty outcome-stratified building cases received human-checked AI optical/overlay review: exposed-surface candidates, canopy-compatible overlap and geometry/visibility ambiguities did not supply validated hallucination labels.
+
+The 600-segment OSM-centerline cohort failed source-date optical validation, making unverified centerlines unsuitable as road-surface controls in these urban contexts; its pooled metrics are excluded from road-surface inference. The separate 12-patch optical-interior sample was frozen before overlays, but its small, purposive and prediction-informed context selection precludes road-network prevalence estimates (Table~\ref{tab:roads}). M02 is uncertain because of a vehicle-like obstruction, while the sole $>2$ m observation lies at the apparent edge of M14, uncertain as road versus access lane beside tree-like forms; excluding M14 removes that observation, and neither human-checked reviewer agreement nor these data distinguish overhang, parallax, registration and model response or supply independent external validation.
+
+\begin{table}[!t]\centering\footnotesize
+\caption{Exploratory road-patch sensitivity at NDVI 0.20. A/B: two human-checked AI reviews accept 11 patches; A/B/C: three accept 10. One accepted patch has unknown stratum and is omitted from zone metrics. All counts use common-valid pixels.}\label{tab:roads}
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}XX@{}}\toprule
+Measure & A/B & A/B/C\\\midrule
+Zone 1 & 1 patch, 15 pixels & 1 patch, 15 pixels\\
+Zone 2 & 9 patches, 150 pixels & 8 patches, 132 pixels\\
+\mbox{Zone 1 ($>1 / >2\text{ m}$)} & None / 0/15, all products & None / 0/15, all products\\
+\mbox{Zone 2 ($>1\text{ m}$)} & One/product (0.67\%) & One in 2021 pair (0.76\%); none in 2022\\
+\mbox{Zone 2 ($>2\text{ m}$)} & One in 2022 RAW8 only (0.67\%) & 0/132, all products\\
+\bottomrule\end{tabularx}
+\end{table}

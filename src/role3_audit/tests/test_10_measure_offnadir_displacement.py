@@ -208,3 +208,41 @@ def test_no_accepted_observations_produces_diagnostic_not_figures(tmp_path):
     assert result["accepted_count"] == 0
     assert (tmp_path / "out" / "diagnostic.md").is_file()
     assert not (tmp_path / "out" / "displacement_vectors.png").exists()
+
+
+@pytest.mark.parametrize("col,expected", [(-0.5, ""), (-0.51, "pixel_coordinate_out_of_bounds"),
+    (9.49, ""), (9.5, "observation_on_nodata_or_invalid_image_pixel"),
+    (9.7, "observation_on_nodata_or_invalid_image_pixel"), (19.49, ""),
+    (19.5, "pixel_coordinate_out_of_bounds")])
+def test_pixel_centre_bounds_and_nodata(tmp_path, col, expected):
+    ref, cmp, points, ref_meta, cmp_meta = _base(tmp_path)
+    _raster(ref, from_origin(100, 200, 2, 2), nodata=0)
+    with rasterio.open(ref, "r+") as ds:
+        values = ds.read(1); values[5, 10] = 0; ds.write(values, 1)
+    _csv(points, [{"point_id": "edge", "feature_class": "ground", "reference_col": col,
+        "reference_row": 5, "comparison_col": 5, "comparison_row": 5,
+        "quality_status": "accepted"}])
+    mod.run_audit(reference_image=ref, comparison_image=cmp, observations_csv=points,
+        reference_band=1, comparison_band=1, reference_metadata_path=ref_meta,
+        comparison_metadata_path=cmp_meta, analysis_crs="EPSG:32635", output_dir=tmp_path / "out")
+    with (tmp_path / "out/paired_observation_displacements.csv").open() as stream:
+        assert next(csv.DictReader(stream))["exclusion_reason"] == expected
+
+
+def test_rerun_guard_and_overwrite_remove_stale_figures(tmp_path):
+    _run(tmp_path)
+    out = tmp_path / "out"
+    assert (out / "elevated_displacement_comparison.png").exists()
+    with pytest.raises(FileExistsError, match="--overwrite"):
+        _run(tmp_path)
+    ref, cmp, points, ref_meta, cmp_meta = _base(tmp_path)
+    _csv(points, [])
+    unrelated = out / "review_notes.txt"; unrelated.write_text("keep")
+    result = mod.run_audit(reference_image=ref, comparison_image=cmp, observations_csv=points,
+        reference_band=1, comparison_band=1, reference_metadata_path=ref_meta,
+        comparison_metadata_path=cmp_meta, analysis_crs="EPSG:32635", output_dir=out, overwrite=True)
+    assert result["accepted_count"] == 0
+    assert not (out / "elevated_displacement_comparison.png").exists()
+    assert not (out / "displacement_vectors.png").exists()
+    assert not (out / "ground_displacement_distribution.png").exists()
+    assert unrelated.read_text() == "keep"

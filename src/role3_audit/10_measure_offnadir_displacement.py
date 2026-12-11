@@ -135,7 +135,7 @@ def _write_csv(path: Path, rows: list[dict[str, Any]], fields: Sequence[str]) ->
 def run_audit(*, reference_image: Path, comparison_image: Path, observations_csv: Path,
               reference_band: int, comparison_band: int, reference_metadata_path: Path,
               comparison_metadata_path: Path, analysis_crs: str, output_dir: Path,
-              min_ground_points: int = 3) -> dict[str, Any]:
+              min_ground_points: int = 3, overwrite: bool = False) -> dict[str, Any]:
     """Run the tie-point displacement audit and write auditable outputs."""
     if min_ground_points < 1:
         raise ValueError("min_ground_points must be at least 1")
@@ -143,7 +143,15 @@ def run_audit(*, reference_image: Path, comparison_image: Path, observations_csv
     ref_meta = _read_metadata(reference_metadata_path)
     cmp_meta = _read_metadata(comparison_metadata_path)
     observations = _load_observations(observations_csv)
+    if output_dir.exists() and any(output_dir.iterdir()) and not overwrite:
+        raise FileExistsError(f"Output directory is not empty: {output_dir}; use --overwrite or a fresh directory")
     output_dir.mkdir(parents=True, exist_ok=True)
+    # Remove only this script's conditional artifacts so a new summary cannot
+    # coexist with figures from a different observation set.
+    if overwrite:
+        for name in ("displacement_vectors.png", "ground_displacement_distribution.png",
+                     "elevated_displacement_comparison.png", "diagnostic.md"):
+            (output_dir / name).unlink(missing_ok=True)
     audit_rows: list[dict[str, Any]] = []
     accepted: list[dict[str, Any]] = []
     exclusions: Counter[str] = Counter()
@@ -190,13 +198,13 @@ def run_audit(*, reference_image: Path, comparison_image: Path, observations_csv
                 except (TypeError, ValueError):
                     reason = "missing_or_non_numeric_pixel_coordinate"
             if not reason and (
-                not (0 <= coords["reference_col"] < ref.width and 0 <= coords["reference_row"] < ref.height)
-                or not (0 <= coords["comparison_col"] < cmp.width and 0 <= coords["comparison_row"] < cmp.height)
+                not (-0.5 <= coords["reference_col"] < ref.width - 0.5 and -0.5 <= coords["reference_row"] < ref.height - 0.5)
+                or not (-0.5 <= coords["comparison_col"] < cmp.width - 0.5 and -0.5 <= coords["comparison_row"] < cmp.height - 0.5)
             ):
                 reason = "pixel_coordinate_out_of_bounds"
             if not reason:
-                rc = (int(math.floor(coords["reference_row"])), int(math.floor(coords["reference_col"])))
-                cc = (int(math.floor(coords["comparison_row"])), int(math.floor(coords["comparison_col"])))
+                rc = (math.floor(coords["reference_row"] + 0.5), math.floor(coords["reference_col"] + 0.5))
+                cc = (math.floor(coords["comparison_row"] + 0.5), math.floor(coords["comparison_col"] + 0.5))
                 if not ref.read_masks(reference_band, window=rasterio.windows.Window(rc[1], rc[0], 1, 1))[0, 0] or not cmp.read_masks(comparison_band, window=rasterio.windows.Window(cc[1], cc[0], 1, 1))[0, 0]:
                     reason = "observation_on_nodata_or_invalid_image_pixel"
             if reason:
@@ -361,6 +369,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--analysis-crs", default="EPSG:32635", help="projected CRS with metre axes")
     parser.add_argument("--min-ground-points", type=int, default=3)
     parser.add_argument("--output-dir", required=True, type=Path)
+    parser.add_argument("--overwrite", action="store_true", help="Replace audit outputs and remove stale conditional figures")
     return parser
 
 
@@ -372,7 +381,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             observations_csv=args.observations, reference_band=args.reference_band,
             comparison_band=args.comparison_band, reference_metadata_path=args.reference_metadata,
             comparison_metadata_path=args.comparison_metadata, analysis_crs=args.analysis_crs,
-            output_dir=args.output_dir, min_ground_points=args.min_ground_points)
+            output_dir=args.output_dir, min_ground_points=args.min_ground_points, overwrite=args.overwrite)
     except (OSError, ValueError, rasterio.errors.RasterioError) as exc:
         LOG.error("Displacement audit failed: %s", exc)
         return 2
