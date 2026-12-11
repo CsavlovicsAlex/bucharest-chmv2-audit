@@ -4,7 +4,7 @@
 
 ROSPIN Satellite Data Processing Masterclass · Scientific Research Track · Bucharest, Romania
 
-Paper: *Finer Pixels, Taller Trees: Input-Resolution Sensitivity of CHMv2 Canopy-Height Predictions in Bucharest* — D. Coștiug, A. Csavlovics, R.-S. Tcaciuc. Source and PDF in [`paper/revised/`](paper/revised/) (`main.tex` / `main.pdf`, supplement in `supplement.tex` / `supplement.pdf`).
+Paper: *Finer Pixels, Taller Trees: Input-Resolution Sensitivity of CHMv2 Canopy-Height Predictions in Bucharest* — D. Coștiug, A. Csavlovics, R.-S. Tcaciuc. Source and PDF in [`paper/`](paper/) (`main.tex` / `main.pdf`, supplement in `supplement.tex` / `supplement.pdf`).
 
 ---
 
@@ -65,9 +65,7 @@ bucharest-chmv2-audit/
 │   ├── role2_modeling/            # 04–06: PICF matching, CHMv2 inference, static WRI map + swipe_demo/
 │   └── role3_audit/               # 07–14 + publication/: controls, scoring, RQ analyses, paper tables & figures
 ├── figures/                       # 300 DPI figures for the paper
-├── paper/
-│   ├── revised/                   # Current manuscript ("Finer Pixels, Taller Trees") + supplement + CHANGELOG
-│   └── ...                        # Previous version ("Same Trees, Different Look"), kept for reference
+├── paper/                         # LaTeX manuscript ("Finer Pixels, Taller Trees") + supplement + CHANGELOG
 ├── INTERFACE.md                   # data contract between the roles (formats, names, I/O)
 ├── requirements.txt
 └── README.md
@@ -99,7 +97,7 @@ bucharest-chmv2-audit/
 ## Building the paper
 
 ```bash
-cd paper/revised
+cd paper
 pdflatex main.tex && bibtex main && pdflatex main.tex && pdflatex main.tex
 pdflatex supplement.tex && bibtex supplement && pdflatex supplement.tex && pdflatex supplement.tex
 ```
@@ -138,7 +136,7 @@ These are stated once, in full, in the paper's Limitations section:
 
 ## Deliverables (due 11 December 2026)
 
-1. Scientific research paper, IEEE conference format (`paper/revised/`)
+1. Scientific research paper, IEEE conference format (`paper/`)
 2. This reproducible Python repository
 3. Presentation and 2-minute demo video (14.2° vs. 24.5° swipe map)
 

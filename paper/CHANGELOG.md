@@ -23,7 +23,7 @@ Rounded values (3.58, 1.54, 8.7–9.6 %, 14.2°, and so on) appear only in the a
 - **conclusions.tex**: now opens with the resolution finding, and the hedges are removed. Code-availability statement now mentions the supplement.
 - **supplement.tex (new)**: S1 East zone selection; S2 horizontal diagnostics (with Tables S1–S2, previously III–IV); S3 RQ1 extra sensitivity; S4 Carol I. All moved text is kept verbatim except for the RQ renumbering and "visual review".
 - **references.bib**: added `dong2025`.
-- Not deleted: the original `paper/` files are untouched; this revision lives in `paper/revised/`.
+- Not deleted: the previous version (*Same Trees, Different Look*) was removed from `paper/` after this revision was adopted, but it remains in git history (commit `af984d1` and earlier).
 
 ## Markers (all resolved)
 1. [CITE?] "costly" ALS claim: removed.
