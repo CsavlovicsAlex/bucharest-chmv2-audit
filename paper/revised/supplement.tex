@@ -1,0 +1,101 @@
+\RequirePackage[T1]{fontenc}
+\documentclass[conference]{IEEEtran}
+% Supplementary material: compiled separately so the main article stays within the conference page limit.
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx,textcomp,booktabs,tabularx}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+\renewcommand{\thesection}{S\arabic{section}}
+\renewcommand{\thetable}{S\arabic{table}}
+\renewcommand{\theequation}{S\arabic{equation}}
+\title{Supplementary Material for ``Finer Pixels, Taller Trees: Input-Resolution Sensitivity of CHMv2 Canopy-Height Predictions in Bucharest''}
+\author{
+\IEEEauthorblockN{David Co\textcommabelow{s}tiug, Alex Csavlovics, Rare\textcommabelow{s}-Stefan Tcaciuc}
+}
+\begin{document}
+\maketitle
+Section and research-question numbers follow the main article: RQ1 is input resolution (Groz\u{a}ve\textcommabelow{s}ti), RQ2 is the East KOMPSAT-3A repeat pass, RQ3 is built-surface controls. RQ1 differences use the finer-minus-coarser convention $\Delta_i=H_{i,f}-H_{i,c}$.
+
+\section{RQ2 East zone selection and provenance}
+E01--E05 are selected approximate analysis zones from a 9.6 m joint-date vegetation screen assisted by historical Meta/WRI CHMv2 support. The screen requires NDVI $>0.35$ in both dates, common valid support, 2022 cloud exclusion grown by two coarse cells, and a historical-height share of at least 0.6 at $\geq5$ m. Four-connected components $\geq2$ ha were ranked by descending area rounded to 0.1 ha (ties retain row-major component discovery order); candidates \#5, \#16, \#10, \#17 and \#12 define E01--E05 after one-cell closing, hole filling and boundary tracing with rings below 0.5 ha discarded. These are manually chosen contextual cases (parks near buildings, lakeside wood and residential trees), not the five largest components; no systematic selection rule beyond the explicit candidate list is recorded. An overpass note dated approximately 2023 does not establish change between the study acquisitions.
+
+E01--E05 are contextual cases rather than representative city-wide or demonstrably pre-analysis test areas. Named polygon authors/reviewers, final delineation/freeze dates and whether delineation preceded prediction inspection are unknown; local delivery timestamps do not resolve this chronology. The repository documentation records the available file and run history. July season and similar solar elevation do not remove the nearly one-year interval or the changed viewing azimuth.
+
+\section{RQ2 horizontal displacement diagnostics}
+\subsection{Methods}
+Local predicted-height texture is detrended by an 11$\times$11-pixel masked mean. Saved correlation surfaces support a radial evaluated footprint of 30 m: all thirteen available 27$\times$27 coarse arrays span $\pm31.2$ m per axis but are masked to a disk; offsets beyond 30 m are unevaluated and stored as nonfinite. Correlation uses common-valid polygon support at both shifted locations and a height signal of at least 2 m in either corresponding prediction. A decimated search is refined within four native cells of its winning coarse offset: at most 9 by 9 offsets, spanning 4.8 m per axis, with descriptive parabolic subpixel interpolation. At least 1000 supported samples are required at evaluated shifts. Candidate gates require peak correlation $\geq0.20$, peak-to-sidelobe ratio (PSR) $\geq3$, a nonadjacent competing-peak margin $\geq0.10$, and an interior search peak. The margin is the refined best correlation minus the best finite local-refinement candidate outside its eight-neighbourhood ($|\Delta x|>1$ or $|\Delta y|>1$ grid cell relative to that peak). It is an absolute coefficient difference, not the global second-best peak or a ratio. PSR is the refined peak minus the mean finite coarse sidelobe correlation, divided by the sidelobes' population SD; the coarse peak's 3$\times$3 neighbourhood is excluded. The four-pixel coarse stride is 2.4 m. Script verification is documented in the repository; it does not recover the full environment or model revision. These operational thresholds are not confidence intervals or calibrated probabilities, and even a numerically passing candidate would require independent imagery review. A post-hoc margin sweep at 0.08--0.12 retains 0.10 as primary. A separate rerun reproduces original diagnostics and excludes competitors within Euclidean radii of 1, 3, 5 and 10 m around the refined integer peak, holding peak, PSR, support and boundary gates fixed. An empty competitor set gives an undefined margin, never an automatic pass (Table~\ref{tab:radius}).
+
+A separate horizontal-only run adds class-1 support from the existing 9.6 m joint-date, model-assisted screening mask (S1). Mask alignment and coverage are checked, with nearest-neighbour alignment of categorical values. The screen requires vegetation evidence in both dates and historical Meta/WRI height support. It therefore selects a coarse, potentially unchanged subset and is neither crown-level truth nor temporally independent validation. Vertical results are not recomputed with this screen; selection can omit changed vegetation and truncate apparent displacement near mask boundaries.
+
+The secondary point audit uses author-selected RGB correspondences, converted to east/north metres on the common 0.60 m grid and adjusted by the componentwise median local ground vector; the repository documentation describes the click interface and preserved exports. The older crown-click interface permits a display-dependent offset of roughly one source pixel; exports were preserved, not silently corrected. Site selection used existing RQ2 areas and is not independent sampling.
+
+For a hypothetical object height $h$, a local flat-ground relief vector is calculated separately using ground incidence $\theta_t$ and satellite azimuth $\alpha_t$ (clockwise from north):
+\begin{equation}
+\begin{aligned}
+\mathbf{r}_t(h) &=-h\tan \theta_{t}
+  \begin{bmatrix}\sin \alpha_{t}\\\cos \alpha_{t}\end{bmatrix},\\
+\Delta\mathbf{r}(h) &=\mathbf{r}_{2022}(h)-\mathbf{r}_{2021}(h).
+\end{aligned}\label{eq:relief}
+\end{equation}
+\noindent Components are east and north, directed away from the satellite. Incidence at the ground is distinct from spacecraft off-nadir. The scalar difference in radial magnitudes differs from the two-dimensional differential vector because azimuth changes. This illustrative geometry is not an observed tree shift and is not applied as a correction. Ground-only registration cannot establish the alignment of elevated objects. Satellite sensor orientation also has image-model calibration methods, including bias-compensated rational polynomial coefficients (RPCs) \cite{fraser2005}; no RPC adjustment is performed in this audit.
+
+\subsection{Results}
+None of seven unmasked areas passes all horizontal gates. Their nonadjacent margins range from 0.016 to 0.082, below 0.10, despite peak-to-sidelobe ratios above 3. With the 9.6 m screen, six areas produce diagnostic peaks, all failing the ambiguity margin (0.024--0.084); E07 has insufficient texture/valid support, retained as N/A in Table~\ref{tab:radius}. A post-hoc sweep finds only E02 meeting stored gates at 0.08 in both workflows; at 0.09, 0.10, 0.11 and 0.12 no area passes. This does not justify relaxing the primary 0.10 margin or establish physical movement. The rejection is method-dependent: the 1 m exclusion reproduces all original margins, whereas 3 m makes all thirteen finite peaks meet the unchanged numeric gates; those passing peaks have not been checked against the relief direction, so they are not classified as noise or signal. The local window is centred on the coarse winner, not recentred on the refined winner; 1 m and the original eight-neighbour exclusion coincide on this grid but are not generally equivalent. Wider native-grid competitor scoring would require a separately specified search. At 5 m only unmasked E05 has a local competitor; at 10 m none does. These undefined margins expose the small local window, not independent corroboration of any shift. On the full coarse surface with global competitors, the 1 m margin gate is met by 5 of 7 unmasked and 4 of 6 screened areas; this different diagnostic applies only the margin gate (not PSR or support gates) and does not replace original acceptances. High PSR with a small local margin can reflect a smooth correlation lobe.
+
+\begin{table}[!t]\centering\footnotesize
+\caption{Local margin by competitor exclusion radius. U = unmasked; V = vegetation-screened. The $9 \times 9$-offset refinement window spans 4.8 m, so competitors beyond about 2.4 m come only from window corners; 3 m and 5 m values are window-limited. Primary gate: 0.10. The 1 m values reproduce original margins; N/A is undefined, not a pass.}\label{tab:radius}
+\begin{tabular}{@{}llrrrr@{}}\toprule Area & Mode & 1 m & 3 m & 5 m & 10 m\\\midrule
+E01 & U & 0.027 & 0.361 & N/A & N/A \\
+E01 & V & 0.033 & 0.369 & N/A & N/A \\
+E02 & U & 0.082 & 0.375 & N/A & N/A \\
+E02 & V & 0.084 & 0.386 & N/A & N/A \\
+E03 & U & 0.062 & 0.390 & N/A & N/A \\
+E03 & V & 0.065 & 0.410 & N/A & N/A \\
+E04 & U & 0.050 & 0.255 & N/A & N/A \\
+E04 & V & 0.054 & 0.266 & N/A & N/A \\
+E05 & U & 0.016 & 0.113 & 0.327 & N/A \\
+E05 & V & 0.024 & 0.159 & N/A & N/A \\
+E06 & U & 0.040 & 0.334 & N/A & N/A \\
+E06 & V & 0.026 & 0.179 & N/A & N/A \\
+E07 & U & 0.059 & 0.637 & N/A & N/A \\
+E07 & V & N/A & N/A & N/A & N/A \\
+\bottomrule\end{tabular}
+\end{table}
+
+As a secondary registration sanity check, the author (Rare\textcommabelow{s}-Stefan Tcaciuc) selected $n=8$ E07 crown-feature pairs and $n=6$ local ground controls in RGB imagery: the locally adjusted median magnitude is 2.459 m (range 1.191--10.418 m), with component medians $-1.631$ m east and $-1.234$ m north (Table~\ref{tab:points}). Ground residual median/RMS magnitudes are 0.921/1.304 m, and whole-group control omissions give crown medians 2.342--2.510 m. The offsets (about 1.2--10.4 m) are of the same order as saved registration RMSE (1.08--1.59 m) and the rounded control residual median (0.92 m); they cannot be separated from registration error. Blinded visual review found clear coarse correspondence only for T01/T03, with the other six crown centres ambiguous or unmatched; ground context matched in three centres and was ambiguous in three. Excluding the two ``No match'' pairs gives 2.00 m, while the two ``Clear cluster'' pairs give 3.28 m ($n=2$); restoring G05 and G01 alongside the six later controls gives nine crown pairs, seven ground controls and 2.626 m, or 2.989 m using G01 alone. G02--G04 (and G05) were reclassified after the author's crown clarification; G05 was excluded as a near-duplicate of G03 (both positions within two pixels), and six ground-specific controls superseded G01. These post-hoc decisions were logged without timestamps; their ordering relative to offset computation and an explicit reason for replacing G01 are not recorded, so the alternatives are strictly sensitivity checks. The separate roof pair and remote E05 crown are not E07 crown replicates. The visual review supplied no repeat placements, does not represent an independent external observer or calibrated uncertainty estimate, and does not validate physical crown displacement; the clustered controls were not held out and the adjustment is not elevated-object registration. The manual-point subgroup offset distributions also differ, which limits the audit to exploratory apparent image-feature offsets, not tree displacement attributable to the viewing-angle change.
+
+\begin{table}[!t]\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{Author-selected E07 pair offsets, 2021 to 2022, after local ground translation adjustment (metres). Visual-review categories are coarse assessments, not independent external validation.}\label{tab:points}
+\begin{tabular}{@{}lrrrl@{}}\toprule
+ID & Adj. E & Adj. N & $|\mathbf v|$ & Visual review\\\midrule
+G02 & -2.798 & 0.306 & 2.815 & Ambiguous\\
+G03 & -4.012 & 0.026 & 4.012 & No match\\
+G04 & -10.360 & -1.094 & 10.418 & No match\\
+T01 & -3.918 & -2.121 & 4.456 & Clear cluster\\
+T02 & -0.464 & -1.841 & 1.898 & Ambiguous\\
+T03 & 0.563 & -2.027 & 2.104 & Clear cluster\\
+T04 & 0.096 & -1.187 & 1.191 & Ambiguous\\
+T05 & 0.282 & -1.281 & 1.311 & Ambiguous\\
+\bottomrule\end{tabular}\end{table}
+
+At hypothetical $h=20$ m, the recorded theoretical radial displacements are 5.524 and 10.076 m, a scalar difference of 4.553 m. Accounting for azimuth yields a differential of +8.676 m east and $-3.904$ m north, magnitude 9.514 m. Dividing the $h=20$ m components by 20 gives a relief differential approximately $(+0.434h,-0.195h)$ m east/north, linear in height. Observed adjusted component medians are $-1.63$ m east and $-1.23$ m north: east has the opposite predicted sign for any positive $h$, while north has the same sign. The audit does not support or validate the relief calculation; these metadata-based theoretical values are not measurements of tree movement.
+
+\section{RQ1 additional sensitivity analyses}
+\subsection{Methods}
+Conditional block-resampling sensitivities use Pl\'eiades 125/150 m blocks and SPOT 50/75/100 m blocks with half-block origin shifts. The original seed 20261211 is primary; SPOT additionally uses 20261212 and 20261213. Each setting draws K occupied blocks uniformly with replacement K times, carries all their crowns with multiplicity and recomputes the pooled crown-weighted mean and directional OLS over 2000 replicates; no pixels are resampled. Few uneven Pl\'eiades blocks make its ranges unstable.
+
+\subsection{Results}
+SPOT 1.50 m support has median 28 and minimum two sampled cells despite complete validity among sampled cells; Pl\'eiades 0.30 m support has median 711 and minimum 53. Restricting SPOT to at least 10/20 samples retains 634/477 crowns with mean differences +2.084/+2.099 m and sign counts 523/111 and 399/78 (higher at 0.60 m / higher at 1.50 m; no zeros). Only 3 of the original 166 Q1 crowns remain at $\geq20$ cells; support filtering is also a size filter, so the filtered result describes larger crowns. Original area-group boundaries are retained, and filtered summaries do not supersede the equal-crown inventory mean. Native-cell-weighted means are +2.198 m overall and +2.193/+2.218 m after filtering; these weights change the estimand.
+
+SPOT primary-seed (20261211) 2.5th/97.5th percentile endpoints of the mean difference lie between 1.713 and 2.470 m across 50, 75 and 100 m block widths and two origins; across the three seeds, the largest seed-to-seed ranges are 0.026 m (lower endpoint) and 0.021 m (upper), measuring finite-resampling variability only. Pl\'eiades endpoints of the finer-minus-coarser mean range from +2.454 to +4.905 m across 125 and 150 m blocks with only 10--15 occupied blocks and one seed (20261211); these are unstable sensitivity ranges, not population intervals. (Equivalently $-4.905$ to $-2.454$ m for $H_{0.60}-H_{0.30}$.)
+
+Pl\'eiades correlation of crown differences persists to about 100--125 m without establishing a precise covariance range; SPOT normalized centred products are 0.192, 0.036 and 0.011 at 0--25, 25--50 and 50--75 m (these are not normalized semivariances). Dependence was assessed for differences, not separately calibrated for slope/intercept resampling.
+
+\section{Parcul Carol I delivery audit}
+Parcul Carol I is a separate park in Bucharest, supplying only supporting raster-delivery evidence: Pl\'eiades Neo (2 August 2023), KOMPSAT-3A (25 August 2021) and SPOT 7 (20 August 2021), at their delivered input resolutions and 0.60 m. There is no verified Carol crown layer. Carol I has six sensor/GSD imagery products with corresponding inference-grid checks, but no crown-level result. The Pl\'eiades, KOMPSAT and SPOT acquisitions span different dates, and KOMPSAT 0.55/0.60 m inputs use separately calculated percentile stretches. This ancillary delivery audit is not equivalent to the Groz\u{a}ve\textcommabelow{s}ti paired design and should not be pooled with it.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+\end{document}
