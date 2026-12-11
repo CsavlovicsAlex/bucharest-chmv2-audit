@@ -227,6 +227,18 @@ def _masked_highpass(values: np.ndarray, valid: np.ndarray, radius: int = 5) -> 
  return values.astype(float)-baseline
 
 
+def coarse_competing_peak(surface: np.ndarray, peak_row: int, peak_col: int) -> tuple[float, int]:
+ """Best finite competitor across the full search, outside the coarse 3x3 peak neighbourhood.
+
+ This uses the same exclusion as PSR. An empty competitor set is unavailable,
+ not evidence of an unambiguous peak. Returned count is search cells, not samples.
+ """
+ candidates = surface.copy()
+ candidates[max(0,peak_row-1):peak_row+2,max(0,peak_col-1):peak_col+2] = np.nan
+ values = candidates[np.isfinite(candidates)]
+ return (float(values.max()), int(values.size)) if values.size else (float('nan'), 0)
+
+
 def correlation(reference:np.ndarray,target:np.ndarray,valid_ref:np.ndarray,valid_target:np.ndarray,
                 polygon:np.ndarray,transform, *,max_shift_px:int=50,threshold_m:float|None=2.0,
                 min_pixels:int=1000,vegetation_ref:np.ndarray|None=None,
@@ -291,15 +303,20 @@ def correlation(reference:np.ndarray,target:np.ndarray,valid_ref:np.ndarray,vali
  subdx=dx+(_parabola(lookup.get((dx-1,dy),float('nan')),peak,lookup.get((dx+1,dy),float('nan'))) if np.isfinite([lookup.get((dx-1,dy),np.nan),lookup.get((dx+1,dy),np.nan)]).all() else 0)
  subdy=dy+(_parabola(lookup.get((dx,dy-1),float('nan')),peak,lookup.get((dx,dy+1),float('nan'))) if np.isfinite([lookup.get((dx,dy-1),np.nan),lookup.get((dx,dy+1),np.nan)]).all() else 0)
  east=float(transform.a*subdx+transform.b*subdy);north=float(transform.d*subdx+transform.e*subdy)
- second=max((v for v,x,y,_ in fine if abs(x-dx)>1 or abs(y-dy)>1),default=float('nan'));margin=peak-second
+ # Fine candidates only cover the winning lobe (3x3 when factor=1). Use
+ # the full coarse search for competing peaks rather than this local window.
+ second,competitor_count=coarse_competing_peak(surface,cy,cx);margin=peak-second
  edge=math.hypot(dx,dy)>=max_shift_px-1
  quality_ok=peak>=.20 and psr>=3 and margin>=.10 and not edge
  status='proxy_candidate' if quality_ok else 'unsuitable'
- reason='peak_at_search_boundary' if edge else ('weak_or_ambiguous_peak' if not quality_ok else None)
+ reason='peak_at_search_boundary' if edge else ('insufficient_competing_peak_support' if not competitor_count else ('weak_or_ambiguous_peak' if not quality_ok else None))
  return {'status':status,'reason':reason,'diagnostic_peak_shift_col_px':dx,'diagnostic_peak_shift_row_px':dy,
   'proxy_peak_east_m':east,'proxy_peak_north_m':north,'proxy_peak_magnitude_m':math.hypot(east,north),
   'proxy_peak_bearing_deg':math.degrees(math.atan2(east,north))%360,
   'peak_correlation':float(peak),'peak_to_sidelobe_ratio':psr,'peak_minus_best_nonadjacent':margin,'ambiguity_margin_threshold':0.10,
+  'ambiguity_competitor_scope':'full_coarse_surface_outside_coarse_peak_3x3',
+  'ambiguity_competitor_count':competitor_count,'best_competing_coarse_correlation':second,
+  'ambiguity_exclusion_halfwidth_px':factor,'local_refinement_halfwidth_px':factor,
   'valid_canopy_like_support_at_peak':int(npeak),'coarse_surface_pixel_stride':factor,
   'search_radius_m':max_shift_px*abs(transform.a),'search_boundary_hit':edge,'surface':surface.tolist()}
 
@@ -473,7 +490,7 @@ def main(argv=None)->int:
  for r in horizontal:
   if r.get('status')=='proxy_candidate':ax.quiver([0],[0],[r['proxy_peak_east_m']],[r['proxy_peak_north_m']],angles='xy',scale_units='xy',scale=1,label=f"{r['area_id']} quality-passing peak: review required")
  ax.set(xlim=(-35,35),ylim=(-35,35),xlabel='East displacement (m)',ylabel='North displacement (m)',title=f'Theoretical relief vector; {sum(r.get("status")=="proxy_candidate" for r in horizontal)} quality-passing candidates (review required)');ax.legend(fontsize=7);ax.grid();fig.tight_layout();fig.savefig(args.output_dir/'theoretical_vs_empirical_exploratory.png',dpi=200);plt.close(fig)
- methods=f"""# RQ1 methods and limitations\n\nPrimary vertical comparison: 2021 PICF versus 2022 PICF, exact common grid, no resampling. For each area, only pixels valid in both predictions enter paired pixelwise metrics. Difference sign is 2022 minus 2021. MAE/RMSE here are pixelwise prediction disagreement, not absolute error or accuracy. Height predictions are not ground truth. A horizontal canopy shift can produce apparent pixelwise vertical disagreement. E01-E05 are approximate analysis zones traced from a ~10 m mask, not crown polygons. E06 includes buildings; E07 includes the road and a changed overpass junction; they are reported separately.\n\nHorizontal diagnostic: per-area normalized cross-correlation of local high-pass predicted-height patterns, using the additional >= {args.canopy_threshold_m} m signal gate in either prediction unless --no-height-threshold is supplied, using common valid support at source and target locations and a +/-{args.max_shift_m} m search. {mask_note} Only peaks passing diagnostics could be reviewed as area-level canopy-pattern displacement; rejected peaks are not empirical measurements. Conservative operational quality thresholds are not statistical confidence intervals. Broad peaks can fail the margin criterion even with high PSR. No forced estimate is reported. The 30 m default radius conservatively covers the theoretical displacement of a hypothetical 60 m object, not a search forced toward the 20 m vector. Background is subtracted with an 11x11-pixel masked box mean; no vegetation classification is implied. All four predictions use identical common support for vertical ablation metrics. Candidate quality also requires peak >=0.20, PSR >=3, nonadjacent peak margin >=0.10, and no search-boundary hit. No second image registration was applied. Correlation peak, sidelobe ratio and boundary/ambiguity are reported.\n\nPICF versus raw8 is an ablation of radiometric processing, not accuracy. 2021 PICF/raw8 equality is independently checked globally. Pixel counts are spatially autocorrelated and are not treated as independent replicates. The seven polygons are not seven independent trees. Theoretical incidence/azimuth relief displacement is separately labelled and is not a measured CHMv2 shift. The scenes differ by about one year, and growth/removal, land-cover changes, shadows, sensor/view geometry and 2022 cloud masking remain limitations.\n"""
+ methods=f"""# RQ1 methods and limitations\n\nPrimary vertical comparison: 2021 PICF versus 2022 PICF, exact common grid, no resampling. For each area, only pixels valid in both predictions enter paired pixelwise metrics. Difference sign is 2022 minus 2021. MAE/RMSE here are pixelwise prediction disagreement, not absolute error or accuracy. Height predictions are not ground truth. A horizontal canopy shift can produce apparent pixelwise vertical disagreement. E01-E05 are approximate analysis zones traced from a ~10 m mask, not crown polygons. E06 includes buildings; E07 includes the road and a changed overpass junction; they are reported separately.\n\nHorizontal diagnostic: per-area normalized cross-correlation of local high-pass predicted-height patterns, using the additional >= {args.canopy_threshold_m} m signal gate in either prediction unless --no-height-threshold is supplied, using common valid support at source and target locations and a +/-{args.max_shift_m} m search. {mask_note} Only peaks passing diagnostics could be reviewed as area-level canopy-pattern displacement; rejected peaks are not empirical measurements. Conservative operational quality thresholds are not statistical confidence intervals. Broad peaks can fail the margin criterion even with high PSR. No forced estimate is reported. The 30 m default radius conservatively covers the theoretical displacement of a hypothetical 60 m object, not a search forced toward the 20 m vector. Background is subtracted with an 11x11-pixel masked box mean; no vegetation classification is implied. All four predictions use identical common support for vertical ablation metrics. Candidate quality also requires peak >=0.20, PSR >=3, peak-minus-best-competing-coarse-correlation margin >=0.10, and no search-boundary hit. The competitor search covers the entire finite coarse correlation surface outside the coarse peak's 3x3 neighbourhood, matching the PSR exclusion; it is not restricted to the local native-grid refinement. Outputs record the competitor count, scope, correlation and exclusion halfwidth in prediction pixels. A missing competitor leaves the margin undefined and the candidate unsuitable with an explicit reason. This definition differs from historical runs that compared only local fine candidates; saved outputs must not be reinterpreted as using the new definition. No second image registration was applied. Correlation peak, sidelobe ratio and boundary/ambiguity are reported.\n\nPICF versus raw8 is an ablation of radiometric processing, not accuracy. 2021 PICF/raw8 equality is independently checked globally. Pixel counts are spatially autocorrelated and are not treated as independent replicates. The seven polygons are not seven independent trees. Theoretical incidence/azimuth relief displacement is separately labelled and is not a measured CHMv2 shift. The scenes differ by about one year, and growth/removal, land-cover changes, shadows, sensor/view geometry and 2022 cloud masking remain limitations.\n"""
  summary={'category':'real prediction-based area comparison; theoretical vector separately identified',
   'vegetation_mask_applied':args.vegetation_mask is not None,'vegetation_mask_validation':vegetation_validation,'vegetation_coverage':vegetation_cover,'horizontal_only':args.horizontal_only,
   'prediction_contract_pass':all(a['status']=='pass' for a in audits),

@@ -54,7 +54,8 @@ def audit(metadata: Path, registration: Path, heights: list[float], coregistrati
     return {"ground_offset_and_transform": fit["coregistration"] if fit else None,
         "shift_convention_note": "Role 1 labels +20.7855 E/-11.5335 N as target-minus-reference offset; source transform correction has opposite signs. Preserve both; do not reapply either to delivered aligned rasters/masks.",
         "category": "real metadata and registration audit plus theoretical calculation",
-        "inputs": {"metadata": str(metadata.resolve()), "registration": str(registration.resolve())},
+        "inputs": {"metadata": str(metadata.resolve()), "registration": str(registration.resolve()),
+                   "coregistration": str(coregistration.resolve()) if coregistration else None},
         "convention": "relief displacement away from satellite; B minus A; projected East/North",
         "theoretical": rows, "differential": differences, "independent_registration": summary,
         "measured_crown_displacement": {"status": "unavailable", "reason":
@@ -75,9 +76,16 @@ def main(argv=None) -> int:
     config = yaml.safe_load(args.config.read_text()); processed = ROOT / config["paths"]["processed"]
     if args.output_dir.exists() and any(args.output_dir.iterdir()) and not args.overwrite:
         raise FileExistsError("Output directory nonempty; pass --overwrite")
+    coregistration = args.coregistration
+    if coregistration is None:
+        default_coregistration = processed / "coregistration_east.json"
+        if default_coregistration.is_file():
+            coregistration = default_coregistration
+        else:
+            LOG.info("Optional coregistration fit is unavailable: %s", default_coregistration)
     result = audit(args.metadata or processed / "scene_metadata.csv",
                    args.registration or processed / "registration_validation_east.json", args.heights,
-                   args.coregistration or processed / "coregistration_east.json")
+                   coregistration)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     (args.output_dir / "offnadir_audit.json").write_text(json.dumps(result, indent=2))
     fig, ax = plt.subplots()

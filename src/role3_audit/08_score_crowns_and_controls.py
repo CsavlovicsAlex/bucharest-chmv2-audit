@@ -273,6 +273,49 @@ def control_threshold_summary(rows: list[dict], thresholds: Sequence[float]) -> 
     return result
 
 
+def select_cloud_masks(predictions: Sequence[Path], shared_mask: Path | None,
+                       mappings: Sequence[str]) -> tuple[dict[str, Path | None], list[dict]]:
+    """Select masks by prediction stem; never reproject or silently ignore a mapped mask.
+
+    The legacy shared mask applies only to identical grids. Same-grid scenes may
+    still have different dates, so explicit per-prediction mappings are preferred.
+    """
+    names = {p.stem for p in predictions}
+    explicit: dict[str, Path] = {}
+    for item in mappings:
+        name, separator, value = item.partition("=")
+        if not separator or not name or not value:
+            raise ValueError("Expected --prediction-cloud-mask PREDICTION_STEM=MASK_PATH")
+        if name not in names:
+            raise ValueError(f"Cloud mask refers to an undiscovered prediction: {name}")
+        if name in explicit:
+            raise ValueError(f"Duplicate cloud mask mapping for prediction: {name}")
+        explicit[name] = Path(value)
+    selected: dict[str, Path | None] = {}
+    records = []
+    for prediction in predictions:
+        path = explicit.get(prediction.stem, shared_mask)
+        reason = "not_supplied"
+        if path is not None:
+            with rasterio.open(prediction) as ds, rasterio.open(path) as mask:
+                match = (mask.crs == ds.crs and mask.transform == ds.transform and
+                         mask.shape == ds.shape)
+                if not match and prediction.stem not in explicit:
+                    LOG.warning("Skipping shared cloud mask %s for %s: grid mismatch", path, prediction)
+                    reason = "shared_mask_skipped_grid_mismatch"
+                    path = None
+                else:
+                    checked = _read_mask(path, ds)
+                    if checked is not None:
+                        checked.close()
+                    reason = "explicit_prediction_mapping" if prediction.stem in explicit else "shared_mask_matching_grid"
+        selected[prediction.stem] = path
+        records.append({"prediction_id": prediction.stem,
+                        "cloud_mask_path": str(path.resolve()) if path else None,
+                        "reason": reason})
+    return selected, records
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
@@ -280,7 +323,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--controls", type=Path, nargs="+", help="eligible Zone 1 and Zone 2 layers; unknown controls excluded")
     parser.add_argument("--overwrite", action="store_true", help="replace existing derived scoring outputs")
     parser.add_argument("--predictions", type=Path, nargs="*", help="prediction rasters; defaults to discovered *chmv2*.tif")
-    parser.add_argument("--cloud-mask", type=Path, help="explicit aligned cloud mask (1=exclude)")
+    parser.add_argument("--cloud-mask", type=Path, help="shared mask for matching grids only; mismatched grids are logged and unmasked")
+    parser.add_argument("--prediction-cloud-mask", action="append", default=[], metavar="PREDICTION_STEM=MASK_PATH",
+                        help="repeatable per-prediction mask; overrides shared mask and requires exact alignment (1=exclude)")
     parser.add_argument("--cloud-mask-already-applied", action="store_true",
                         help="do not apply --cloud-mask; Role 2 tags currently do not fully record mask provenance")
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
@@ -300,19 +345,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise FileExistsError(f"Scoring output directory is nonempty: {args.output_dir}; pass --overwrite")
     if len({p.resolve() for p in args.controls or []}) != len(args.controls or []):
         raise ValueError("Repeated controls input would duplicate scientific observations")
-    all_rows = []
+    if args.cloud_mask_already_applied and args.prediction_cloud_mask:
+        parser.error("--prediction-cloud-mask cannot be combined with --cloud-mask-already-applied")
     for raster in predictions:
         if not raster.is_file():
             LOG.error("Prediction is missing: %s", raster)
             return 2
+    cloud_masks, mask_records = select_cloud_masks(
+        predictions, None if args.cloud_mask_already_applied else args.cloud_mask,
+        args.prediction_cloud_mask)
+    if args.cloud_mask_already_applied:
+        for record in mask_records:
+            record["reason"] = "already_applied_by_user_declaration"
+    all_rows = []
+    for raster in predictions:
         if args.crowns:
             all_rows.extend(score_layer(args.crowns, raster, id_field="crown_id",
-                output_path=args.output_dir / f"crowns_{raster.stem}.csv", cloud_mask_path=None if args.cloud_mask_already_applied else args.cloud_mask,
+                output_path=args.output_dir / f"crowns_{raster.stem}.csv", cloud_mask_path=cloud_masks[raster.stem],
                 thresholds=thresholds, layer_kind="crown", expected_crs=config.get("crs")))
         for control in args.controls or []:
             identity = hashlib.sha256(str(control.resolve()).encode()).hexdigest()[:16]
             all_rows.extend(score_layer(control, raster, id_field="source_id",
-                output_path=args.output_dir / f"controls_{control.stem}_{identity}_{raster.stem}.csv", cloud_mask_path=None if args.cloud_mask_already_applied else args.cloud_mask,
+                output_path=args.output_dir / f"controls_{control.stem}_{identity}_{raster.stem}.csv", cloud_mask_path=cloud_masks[raster.stem],
                 thresholds=thresholds, layer_kind="control", expected_crs=config.get("crs")))
     _write_csv(args.output_dir / "all_feature_statistics.csv", all_rows, feature_fields(thresholds))
     _write_csv(args.output_dir / "paired_crown_disagreement.csv", paired_crowns(all_rows),
@@ -329,6 +383,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                   "thresholds_m": thresholds,
                   "cloud_mask_path": str(args.cloud_mask.resolve()) if args.cloud_mask and not args.cloud_mask_already_applied else None,
                   "cloud_mask_already_applied": bool(args.cloud_mask_already_applied),
+                  "cloud_masks_by_prediction": mask_records,
                   "interpretation": "agreement/disagreement summaries; no independent height truth supplied"}
     (args.output_dir / "run_provenance.json").write_text(json.dumps(provenance, indent=2), encoding="utf-8")
     LOG.info("Wrote %d feature summaries under %s", len(all_rows), args.output_dir)
