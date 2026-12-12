@@ -47,7 +47,7 @@ All differences are between CHMv2 predictions; none is an error against measured
 - **Repeat-pass differences (RQ2):** per-pixel 2022 − 2021 differences on common-valid support, with a PICF vs RAW8 radiometric ablation and an NDVI-only robustness screen. Horizontal shifts are tested by masked cross-correlation with support, peak, peak-to-sidelobe and competitor-margin gates. A theoretical relief calculation (Δd = h · tan θ_inc) gives geometric context only and is not applied as a correction.
 - **Built-surface controls (RQ3):** footprints defined without using predicted heights, split by distance to NDVI vegetation into Zone 1 and Zone 2. The exceedance rates are operational. They are not verified false positives.
 - **Pre-processing:** cloud and cloud-shadow masking, ground-only co-registration, PICF (pseudo-invariant roof) radiometric matching, cubic resampling to 0.60 m.
-- **Inference:** zero-shot CHMv2 on fixed 512 × 512-pixel chips. The paper analyzes the delivered prediction rasters without rerunning inference. The defaults in `05_chmv2_sliding_inference.py` (50% overlap, Hann blending, fp16) describe the pipeline script; the exact model/processor revision used for the delivered rasters is not recovered.
+- **Inference:** zero-shot CHMv2 with `05_chmv2_sliding_inference.py`: 512 × 512-pixel chips with 50% overlap, 2D Hann blending, bfloat16 on a CUDA GPU (float16 overflows in this model). Model revision: `facebook/dinov3-vitl16-chmv2-dpt-head` at Hugging Face commit `37130c851a3cf6720f974490707059f5edaeed4e` (PyTorch 2.15, Transformers 5.24). The analysis scripts read the saved prediction rasters and do not rerun inference.
 
 ## Repository structure
 
@@ -64,8 +64,8 @@ bucharest-chmv2-audit/
 │   ├── role1_geospatial/          # 01–03b: metadata & overlap, cloud mask & co-registration, resampling, PICF roofs
 │   ├── role2_modeling/            # 04–06: PICF matching, CHMv2 inference, static WRI map + swipe_demo/
 │   └── role3_audit/               # 07–14 + publication/: controls, scoring, RQ analyses, paper tables & figures
-├── figures/                       # 300 DPI figures for the paper
-├── paper/                         # LaTeX manuscript ("Finer Pixels, Taller Trees") + supplement + CHANGELOG
+├── paper/                         # LaTeX manuscript ("Finer Pixels, Taller Trees") + supplement
+│   └── figures/                   # figures used in the paper
 ├── INTERFACE.md                   # data contract between the roles (formats, names, I/O)
 ├── requirements.txt
 └── README.md
